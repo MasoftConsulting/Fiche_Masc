@@ -1,6 +1,13 @@
 /** Modèle de la fiche d'intervention MA SOFT CONSULTING (papier → écran). */
 
-export type Statut = "brouillon" | "signee";
+/**
+ * Cycle de vie d'une fiche :
+ *  - brouillon : en cours de saisie ;
+ *  - signee    : signée par le client à l'écran, verrouillée mais imprimable ;
+ *  - reussie   : le scan de la fiche papier est associé. Verrouillée et plus
+ *                imprimable : le document scanné fait foi.
+ */
+export type Statut = "brouillon" | "signee" | "reussie";
 export type Resultat = "reussie" | "partielle" | "non_resolue";
 
 export type Fiche = {
@@ -75,6 +82,18 @@ export type Fiche = {
   signature_technicien: string | null;
 
   statut: Statut;
+
+  /** Scan de la fiche papier (bucket Storage privé `scans`). */
+  scan_chemin: string | null;
+  scan_nom: string | null;
+  scan_type: string | null;
+  scan_taille: number | null;
+  scan_ajoute_le: string | null;
+
+  /** Une fiche n'est jamais supprimée : elle est archivée. */
+  archivee: boolean;
+  archivee_le: string | null;
+
   created_at: string;
   updated_at: string;
 };
@@ -112,4 +131,27 @@ export function labelType(cle: string) {
 
 export function labelResultat(cle: string | null) {
   return RESULTATS.find((r) => r.cle === cle)?.label ?? "—";
+}
+export const LABELS_STATUT: Record<Statut, string> = {
+  brouillon: "Brouillon",
+  signee: "Signée",
+  reussie: "Réussie",
+};
+
+export function labelStatut(statut: string | null | undefined) {
+  return LABELS_STATUT[statut as Statut] ?? "Brouillon";
+}
+
+export function estStatut(valeur: unknown): valeur is Statut {
+  return valeur === "brouillon" || valeur === "signee" || valeur === "reussie";
+}
+
+/** Une fiche scannée (réussie) n'est plus imprimable. */
+export function ficheImprimable(fiche: Pick<Fiche, "statut">) {
+  return fiche.statut !== "reussie";
+}
+
+/** Fiche en lecture seule : signée, scannée ou archivée. */
+export function ficheVerrouillee(fiche: Pick<Fiche, "statut" | "archivee">) {
+  return fiche.statut !== "brouillon" || Boolean(fiche.archivee);
 }

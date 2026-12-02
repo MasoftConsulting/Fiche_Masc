@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { FichePapier } from "@/components/fiche-papier";
 import { lireFiches } from "@/lib/fiches";
 import { lireSession } from "@/lib/session";
+import { ficheImprimable } from "@/lib/types";
 import { BarreOutilsLot } from "./barre-outils-lot";
 
 export const dynamic = "force-dynamic";
@@ -38,10 +39,10 @@ export default async function PageImpressionLot({
   // Cloisonnement : un technicien ne peut imprimer que ses propres fiches.
   // On filtre au lieu de refuser en bloc — s'il a coché par erreur une fiche
   // d'un collègue, on lui imprime quand même les siennes.
-  const autorisees =
-    session.role === "admin"
-      ? fiches
-      : fiches.filter((f) => f.technicien_id === session.id);
+  // Les fiches scannées (réussies) ne sont plus imprimables.
+  const autorisees = fiches
+    .filter((f) => ficheImprimable(f))
+    .filter((f) => session.role === "admin" || f.technicien_id === session.id);
 
   if (autorisees.length === 0) notFound();
 

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Reveler } from "./reveler";
 import { CarteFiche } from "./carte-fiche";
-import type { Fiche } from "@/lib/types";
+import { ficheImprimable, type Fiche } from "@/lib/types";
 
 /**
  * Liste des fiches avec sélection multiple.
@@ -44,11 +44,16 @@ export function ListeFichesSelection({
         {fiches.map((fiche, index) => (
           <Reveler key={fiche.id} delai={Math.min(index, 8) * 45}>
             <div className="flex items-start gap-3">
-              <CaseSelection
-                cochee={selection.has(fiche.id)}
-                onToggle={() => basculer(fiche.id)}
-                numero={fiche.numero}
-              />
+              {ficheImprimable(fiche) ? (
+                <CaseSelection
+                  cochee={selection.has(fiche.id)}
+                  onToggle={() => basculer(fiche.id)}
+                  numero={fiche.numero}
+                />
+              ) : (
+                // Fiche scannée : non imprimable, donc non sélectionnable.
+                <span className="mt-3 h-7 w-7 shrink-0" aria-hidden="true" />
+              )}
               <div className="min-w-0 flex-1">
                 <CarteFiche fiche={fiche} admin={admin} />
               </div>

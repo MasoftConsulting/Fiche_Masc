@@ -8,6 +8,8 @@ type Valeurs = {
   statut: string;
   technicien: string;
   periode: string;
+  /** Onglet courant ("archives" ou vide) : préservé lors du filtrage. */
+  vue: string;
 };
 
 export function FiltresFiches({
@@ -47,6 +49,7 @@ export function FiltresFiches({
     if (v.statut) p.set("statut", v.statut);
     if (admin && v.technicien) p.set("technicien", v.technicien);
     if (valeursInitiales.periode) p.set("periode", valeursInitiales.periode);
+    if (valeursInitiales.vue) p.set("vue", valeursInitiales.vue);
     const qs = p.toString();
     demarrer(() =>
       router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false }),
@@ -68,7 +71,8 @@ export function FiltresFiches({
     setQ("");
     setStatut("");
     setTechnicien("");
-    demarrer(() => router.push(pathname, { scroll: false }));
+    const base = valeursInitiales.vue ? `${pathname}?vue=${valeursInitiales.vue}` : pathname;
+    demarrer(() => router.push(base, { scroll: false }));
   };
 
   const aDesFiltres = Boolean(
@@ -114,6 +118,7 @@ export function FiltresFiches({
             className="champ"
           >
             <option value="">Tous</option>
+            <option value="reussie">Réussies (scannées)</option>
             <option value="signee">Signées</option>
             <option value="brouillon">Brouillons</option>
           </select>

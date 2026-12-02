@@ -1,4 +1,5 @@
 "use server";
+// ⚠️ FICHIER : src/app/admin/actions.ts — gestion techniciens
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -12,16 +13,6 @@ import {
   lireTechnicien,
 } from "@/lib/techniciens";
 import { journaliser, ACTIONS } from "@/lib/journal";
-
-/**
- * Actions de l'espace administration.
- *
- * Chacune revérifie la session : une Server Action est une route HTTP à part
- * entière, la garde de la page qui affiche le bouton ne la protège pas.
- *
- * Chaque écriture réussie est suivie d'un appel à `journaliser()`. Le helper
- * ne jette jamais : si le journal tombe, l'action métier reste valide.
- */
 
 export type EtatAdmin = {
   erreur?: string;
@@ -41,12 +32,10 @@ export async function creerTechnicienAction(
   const nom = String(formData.get("nom") ?? "").trim();
   if (nom.length < 2) return { erreur: "Indiquez le nom du technicien." };
 
-  // Email requis pour la double authentification. Optionnel pour l'instant :
-  // le temps de la mise en place, un technicien peut être créé sans email.
-  // Il devra être renseigné avant que le MFA ne soit activé.
   const email = String(formData.get("email") ?? "").trim() || null;
 
-  const role = formData.get("role") === "admin" ? "admin" : "technicien";
+  const role: "admin" | "technicien" =
+    formData.get("role") === "admin" ? "admin" : "technicien";
   const codeImpose = String(formData.get("code") ?? "").trim();
 
   if (codeImpose && codeImpose.length < 6) {
@@ -178,7 +167,8 @@ export async function changerRoleAction(formData: FormData) {
   if (!session) redirect("/fiches?erreur=droits");
 
   const id = String(formData.get("id") ?? "");
-  const role = formData.get("role") === "admin" ? "admin" : "technicien";
+  const role: "admin" | "technicien" =
+    formData.get("role") === "admin" ? "admin" : "technicien";
   if (!id) redirect("/admin");
 
   const retour = `/admin/techniciens/${id}`;
@@ -223,7 +213,8 @@ export async function enregistrerTechnicienAction(
 
   const emailDemande = String(formData.get("email") ?? "").trim() || null;
 
-  const roleDemande = formData.get("role") === "admin" ? "admin" : "technicien";
+  const roleDemande: "admin" | "technicien" =
+    formData.get("role") === "admin" ? "admin" : "technicien";
   const actifDemande = formData.get("actif") === "1";
 
   if (id === session.id) {
@@ -255,7 +246,6 @@ export async function enregistrerTechnicienAction(
   });
   if ("erreur" in resultat) return { erreur: resultat.erreur };
 
-  // On ne journalise que si quelque chose a réellement changé.
   const changements: Record<string, { avant: unknown; apres: unknown }> = {};
   if (avant.nom !== nom) changements.nom = { avant: avant.nom, apres: nom };
   if (avant.email !== emailDemande) {

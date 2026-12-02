@@ -6,11 +6,11 @@ import { FormulaireConnexion } from "./formulaire";
 export default async function PageConnexion({
   searchParams,
 }: {
-  searchParams: Promise<{ suite?: string }>;
+  searchParams: Promise<{ suite?: string; inactif?: string }>;
 }) {
   if (await lireSession()) redirect("/fiches");
 
-  const { suite } = await searchParams;
+  const { suite, inactif } = await searchParams;
   const configure = sessionConfiguree();
 
   return (
@@ -58,6 +58,13 @@ export default async function PageConnexion({
                 MA SOFT CONSULTING · Accès technicien
               </p>
             </div>
+
+            {inactif && (
+              <p className="mb-6 rounded-2xl bg-amber/10 px-4 py-3 text-[0.82rem] leading-relaxed text-amber">
+                Vous avez été déconnecté après 30 minutes d&apos;inactivité.
+                Reconnectez-vous pour continuer.
+              </p>
+            )}
 
             {configure ? (
               <FormulaireConnexion suite={suite ?? "/fiches"} />

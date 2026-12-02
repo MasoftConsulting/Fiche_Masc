@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { Navigation } from "./navigation";
+import { SurveillanceInactivite } from "./surveillance-inactivite";
 import { lireSession } from "@/lib/session";
 import { deconnexion } from "@/app/actions";
 
@@ -15,6 +16,7 @@ export async function Coquille({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-[100dvh]">
+      <SurveillanceInactivite />
       <Navigation
         technicien={session.technicien}
         role={session.role}

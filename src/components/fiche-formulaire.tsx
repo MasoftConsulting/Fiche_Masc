@@ -6,7 +6,15 @@ import { useFormStatus } from "react-dom";
 import { enregistrerFiche, type EtatFormulaire } from "@/app/actions";
 import { LogoComplet } from "./marque";
 import { SignaturePad } from "./signature-pad";
-import { RESULTATS, TESTS_EFFECTUES, TYPES_INTERVENTION, type Fiche } from "@/lib/types";
+import {
+  RESULTATS,
+  TESTS_EFFECTUES,
+  TYPES_INTERVENTION,
+  ficheImprimable,
+  ficheVerrouillee,
+  labelStatut,
+  type Fiche,
+} from "@/lib/types";
 import type { Client } from "@/lib/clients";
 import type { Equipement } from "@/lib/equipements";
 import type { Contact } from "@/lib/contacts";
@@ -18,9 +26,10 @@ import type { Technicien } from "@/lib/techniciens";
  *
  * Trois niveaux de restriction :
  *
- *  1. Une fiche signée est entièrement en lecture seule (fieldset désactivé).
- *     Aucun utilisateur — technicien ou admin — ne peut la modifier. Seule
- *     une réouverture explicite par un administrateur la déverrouille.
+ *  1. Une fiche signée, scannée (réussie) ou archivée est entièrement en
+ *     lecture seule (fieldset désactivé). Aucun utilisateur — technicien ou
+ *     admin — ne peut la modifier. Une fiche signée peut être rouverte par
+ *     un administrateur ; une fiche scannée ne l'est plus.
  *
  *  2. Un technicien affecté ne peut pas éditer les sections « Informations
  *     générales » et « Matériel concerné » : ces valeurs sont fixées par
@@ -62,6 +71,8 @@ export function FicheFormulaire({
   const v = fiche;
   const estAdmin = sessionUtilisateur.role === "admin";
   const ficheSignee = v?.statut === "signee";
+  const lectureSeule = v ? ficheVerrouillee(v) : false;
+  const imprimable = v ? ficheImprimable(v) : true;
 
   /** Sections 1 et 3 : édition réservée à l'admin. */
   const verrouille = !estAdmin;
@@ -186,7 +197,7 @@ export function FicheFormulaire({
         </div>
       </header>
 
-      {ficheSignee && (
+      {ficheSignee && !v?.archivee && (
         <div className="rounded-2xl bg-jade/[0.08] px-5 py-4 ring-1 ring-jade/20">
           <div className="flex items-start gap-3">
             <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-jade/15 text-jade">
@@ -220,7 +231,7 @@ export function FicheFormulaire({
       )}
 
       <fieldset
-        disabled={ficheSignee}
+        disabled={lectureSeule}
         className="min-w-0 space-y-6 border-0 p-0"
       >
         {/* ------------------------------------------------------- en-tête */}
@@ -638,7 +649,20 @@ export function FicheFormulaire({
         </p>
       )}
 
-      <BarreActions id={v?.id} ficheSignee={ficheSignee} />
+      <BarreActions
+        id={v?.id}
+        lectureSeule={lectureSeule}
+        imprimable={imprimable}
+        message={
+          v?.archivee
+            ? "Fiche archivée — consultation uniquement."
+            : v?.statut === "reussie"
+              ? "Scan associé — la fiche n'est plus modifiable ni imprimable."
+              : ficheSignee
+                ? "Fiche signée — plus aucune modification n'est autorisée."
+                : undefined
+        }
+      />
     </form>
   );
 }
@@ -756,10 +780,14 @@ function HistoriqueClient({
                 )}
                 <span
                   className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] ${
-                    entree.statut === "signee" ? "bg-jade/10 text-jade" : "bg-amber/10 text-amber"
+                    entree.statut === "signee"
+                      ? "bg-jade/10 text-jade"
+                      : entree.statut === "reussie"
+                        ? "bg-navy/10 text-navy"
+                        : "bg-amber/10 text-amber"
                   }`}
                 >
-                  {entree.statut === "signee" ? "signée" : "brouillon"}
+                  {labelStatut(entree.statut).toLowerCase()}
                 </span>
               </span>
             </>
@@ -796,7 +824,17 @@ function formaterDateCourte(valeur: string) {
   return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
 }
 
-function BarreActions({ id, ficheSignee }: { id?: string; ficheSignee?: boolean }) {
+function BarreActions({
+  id,
+  lectureSeule,
+  imprimable,
+  message,
+}: {
+  id?: string;
+  lectureSeule: boolean;
+  imprimable: boolean;
+  message?: string;
+}) {
   const { pending } = useFormStatus();
 
   return (
@@ -807,15 +845,15 @@ function BarreActions({ id, ficheSignee }: { id?: string; ficheSignee?: boolean 
       <div className="rounded-full border border-white/60 bg-white/70 p-2 shadow-souleve backdrop-blur-2xl">
         <div className="flex flex-col items-center gap-2 sm:flex-row sm:justify-between sm:pl-5">
           <p className="hidden text-[0.78rem] text-ink-soft sm:block">
-            {ficheSignee
-              ? "Fiche signée — plus aucune modification n'est autorisée."
+            {message
+              ? message
               : id
                 ? "Modification de la fiche — les champs vides restent vides à l'impression."
                 : "Nouvelle fiche — les champs vides restent vides à l'impression."}
           </p>
 
           <div className="flex w-full gap-2 sm:w-auto">
-            {id && (
+            {id && imprimable && (
               <Link
                 href={`/impression/${id}`}
                 target="_blank"
@@ -825,7 +863,7 @@ function BarreActions({ id, ficheSignee }: { id?: string; ficheSignee?: boolean 
               </Link>
             )}
 
-            {!ficheSignee && (
+            {!lectureSeule && (
               <button
                 type="submit"
                 disabled={pending}

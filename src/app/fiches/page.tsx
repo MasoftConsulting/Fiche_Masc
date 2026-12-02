@@ -15,6 +15,7 @@ import {
 import { listerTechniciens } from "@/lib/techniciens";
 import { lireSession } from "@/lib/session";
 import { supabaseConfigure } from "@/lib/supabase";
+import { labelStatut } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +25,8 @@ type Params = Promise<{
   technicien?: string;
   periode?: string;
   page?: string;
-  supprime?: string;
+  vue?: string;
+  archivee?: string;
   erreur?: string;
 }>;
 
@@ -33,6 +35,7 @@ type FiltresCourants = {
   statut?: string;
   technicien?: string;
   periode?: string;
+  vue?: string;
 };
 
 /** Reconstruit une URL de filtre en conservant les paramètres courants. */
@@ -86,7 +89,9 @@ export default async function PageFiches({
   if (!session) redirect("/connexion");
 
   const sp = await searchParams;
-  const { q, statut, technicien, supprime, erreur } = sp;
+  const { q, statut, technicien, archivee, erreur } = sp;
+  const archives = sp.vue === "archives";
+  const vue = archives ? "archives" : undefined;
   const periode = estPeriode(sp.periode) ? sp.periode : undefined;
   const page = Math.max(1, Number(sp.page ?? 1) || 1);
 
@@ -102,6 +107,7 @@ export default async function PageFiches({
       technicienId: admin ? technicien : undefined,
       limiteA,
       periode,
+      archives,
       page,
     }),
     admin ? listerTechniciens() : Promise.resolve([]),
@@ -116,7 +122,8 @@ export default async function PageFiches({
       ? "les fiches non attribuées"
       : techniciens.find((t) => t.id === technicien)?.nom;
 
-  const filtresCourants: FiltresCourants = { q, statut, technicien, periode };
+  const filtresCourants: FiltresCourants = { q, statut, technicien, periode, vue };
+  const base = archives ? "/fiches?vue=archives" : "/fiches";
 
   const construireLien = (n: number) => {
     const p = new URLSearchParams();
@@ -124,6 +131,7 @@ export default async function PageFiches({
     if (statut) p.set("statut", statut);
     if (admin && technicien) p.set("technicien", technicien);
     if (periode) p.set("periode", periode);
+    if (vue) p.set("vue", vue);
     if (n > 1) p.set("page", String(n));
     const qs = p.toString();
     return qs ? `/fiches?${qs}` : "/fiches";
@@ -204,13 +212,15 @@ export default async function PageFiches({
         </section>
       </Reveler>
 
-      {(supprime || erreur) && (
+      {(archivee || erreur) && (
         <p
           className={`rounded-2xl px-5 py-3.5 text-[0.85rem] ${
             erreur ? "bg-rouille/10 text-rouille" : "bg-jade/10 text-jade"
           }`}
         >
-          {erreur ? "Accès réservé au compte administrateur." : "Fiche supprimée."}
+          {erreur
+            ? "Accès réservé au compte administrateur."
+            : "Fiche archivée. Elle reste consultable dans cet onglet."}
         </p>
       )}
 
@@ -231,7 +241,7 @@ export default async function PageFiches({
             )}
             {statut && (
               <Chip
-                label={statut === "signee" ? "Signées" : "Brouillons"}
+                label={`${labelStatut(statut)}s`}
                 href={construireUrl("/fiches", filtresCourants, {
                   statut: undefined,
                 })}
@@ -253,7 +263,7 @@ export default async function PageFiches({
             )}
 
             <Link
-              href="/fiches"
+              href={base}
               className="ml-1 text-[0.75rem] text-ink-soft underline underline-offset-4 transition-colors duration-500 ease-mass hover:text-ink"
             >
               Tout effacer
@@ -262,23 +272,32 @@ export default async function PageFiches({
         </Reveler>
       )}
 
+      {!archives && (
       <Reveler delai={80}>
         <section className="grid grid-cols-1 gap-4 md:grid-cols-12">
           <Tuile
-            className="md:col-span-5"
+            className="md:col-span-4"
             valeur={stats.total}
             libelle={admin ? "Fiches de l'équipe" : "Mes fiches"}
-            note="Depuis la mise en service"
+            note="Hors archives"
             large
             href="/fiches"
             actif={!filtreActif}
           />
           <Tuile
-            className="md:col-span-3"
+            className="md:col-span-2"
             valeur={stats.mois}
             libelle="Ce mois-ci"
             href={construireUrl("/fiches", filtresCourants, { periode: "mois" })}
             actif={periode === "mois"}
+          />
+          <Tuile
+            className="md:col-span-2"
+            valeur={stats.reussie}
+            libelle="Réussies"
+            note="Scan associé"
+            href={construireUrl("/fiches", filtresCourants, { statut: "reussie" })}
+            actif={statut === "reussie"}
           />
           <Tuile
             className="md:col-span-2"
@@ -298,6 +317,7 @@ export default async function PageFiches({
           />
         </section>
       </Reveler>
+      )}
 
       <Reveler delai={140}>
         <FiltresFiches
@@ -309,8 +329,42 @@ export default async function PageFiches({
             statut: statut ?? "",
             technicien: technicien ?? "",
             periode: periode ?? "",
+            vue: vue ?? "",
           }}
         />
+      </Reveler>
+
+      <Reveler delai={160}>
+        <nav
+          aria-label="Registre"
+          className="inline-flex rounded-full bg-ink/[0.05] p-1"
+        >
+          {[
+            { href: "/fiches", label: "En cours", actif: !archives, compte: stats.total },
+            {
+              href: "/fiches?vue=archives",
+              label: "Archivées",
+              actif: archives,
+              compte: stats.archivees,
+            },
+          ].map((onglet) => (
+            <Link
+              key={onglet.href}
+              href={onglet.href}
+              aria-current={onglet.actif ? "page" : undefined}
+              className={`flex items-center gap-2 rounded-full px-5 py-2 text-[0.85rem] font-medium transition-all duration-500 ease-mass ${
+                onglet.actif
+                  ? "bg-surface text-ink shadow-flottant"
+                  : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              {onglet.label}
+              <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-[0.7rem] text-ink-soft">
+                {onglet.compte}
+              </span>
+            </Link>
+          ))}
+        </nav>
       </Reveler>
 
       <section className="space-y-3">
@@ -321,18 +375,22 @@ export default async function PageFiches({
                 <p className="font-display text-[1.5rem] font-semibold tracking-[-0.03em]">
                   {filtreActif
                     ? "Aucune fiche ne correspond"
-                    : admin
+                    : archives
+                      ? "Aucune fiche archivée"
+                      : admin
                       ? "Aucune fiche pour l'instant"
                       : "Aucune intervention affectée"}
                 </p>
                 <p className="mx-auto mt-3 max-w-sm text-[0.9rem] leading-relaxed text-ink-soft">
                   {filtreActif
                     ? "Élargissez la recherche ou effacez les filtres."
-                    : admin
+                    : archives
+                      ? "Les fiches archivées par l'administrateur apparaîtront ici."
+                      : admin
                       ? "La première intervention saisie apparaîtra ici, prête à imprimer."
                       : "Aucune fiche ne vous est encore affectée. Vous serez notifié dès qu'une intervention vous sera attribuée."}
                 </p>
-                {!filtreActif && admin && (
+                {!filtreActif && admin && !archives && (
                   <Link
                     href="/fiches/nouvelle"
                     className="mt-8 inline-flex items-center gap-2 rounded-full bg-ink px-6 py-3 text-[0.88rem] font-medium text-white transition-all duration-500 ease-mass hover:bg-navy-deep active:scale-[0.98]"

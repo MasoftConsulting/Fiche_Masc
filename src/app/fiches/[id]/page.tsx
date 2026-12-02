@@ -3,8 +3,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { FicheFormulaire } from "@/components/fiche-formulaire";
 import { Reveler } from "@/components/reveler";
-import { PuceStatut } from "@/components/statut";
-import { supprimerFiche } from "@/app/actions";
+import { PuceArchivee, PuceStatut } from "@/components/statut";
+import { ficheImprimable } from "@/lib/types";
 import { lireFiche, historiqueParClient } from "@/lib/fiches";
 import { listerClients } from "@/lib/clients";
 import { listerEquipements } from "@/lib/equipements";
@@ -13,6 +13,8 @@ import { listerTechniciens } from "@/lib/techniciens";
 import { lireSession } from "@/lib/session";
 import { formaterDateHeure } from "@/lib/format";
 import { BoutonRouvrir } from "./bouton-rouvrir";
+import { BoutonArchiver } from "./bouton-archiver";
+import { ScanFiche } from "./scan-fiche";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,9 @@ type Params = Promise<{ id: string }>;
 type Search = Promise<{
   enregistre?: string;
   rouverte?: string;
+  scan?: string;
+  "scan-retire"?: string;
+  desarchivee?: string;
   erreur?: string;
 }>;
 
@@ -43,6 +48,8 @@ const MESSAGES_ERREUR: Record<string, string> = {
   config: "Impossible de rouvrir : Supabase n'est pas configuré.",
   rouvrir:
     "La réouverture a échoué. Réessayez, et prévenez l'administrateur si le problème persiste.",
+  scan: "Le retrait du scan a échoué. Réessayez.",
+  archive: "L'archivage a échoué. Réessayez.",
 };
 
 export default async function PageFiche({
@@ -56,7 +63,10 @@ export default async function PageFiche({
   if (!session) redirect("/connexion");
 
   const { id } = await params;
-  const { enregistre, rouverte, erreur } = await searchParams;
+  const sp = await searchParams;
+  const { enregistre, rouverte, erreur, desarchivee } = sp;
+  const scanAjoute = sp.scan;
+  const scanRetire = sp["scan-retire"];
 
   const [fiche, clients, equipements, contacts, techniciens] = await Promise.all([
     lireFiche(id),
@@ -78,13 +88,15 @@ export default async function PageFiche({
   }
 
   const affectables = techniciens.filter((t) => t.actif);
+  const admin = session.role === "admin";
+  const imprimable = ficheImprimable(fiche);
 
   return (
     <div className="space-y-8">
       <Reveler>
         <header className="pt-8 md:pt-14">
           <Link
-            href="/fiches"
+            href={fiche.archivee ? "/fiches?vue=archives" : "/fiches"}
             aria-label="Retour à la liste des fiches"
             className="inline-flex items-center gap-2 text-[0.8rem] text-ink-soft transition-colors duration-500 ease-mass hover:text-ink"
           >
@@ -101,7 +113,7 @@ export default async function PageFiche({
             >
               <path d="M9.5 3.5 5 8l4.5 4.5" />
             </svg>
-            Toutes les fiches
+            {fiche.archivee ? "Fiches archivées" : "Toutes les fiches"}
           </Link>
 
           <div className="mt-6 flex flex-wrap items-end justify-between gap-5">
@@ -111,6 +123,7 @@ export default async function PageFiche({
                   {fiche.numero}
                 </span>
                 <PuceStatut statut={fiche.statut} />
+                {fiche.archivee && <PuceArchivee />}
               </div>
               <h1 className="mt-3 font-display text-[2.3rem] leading-[0.98] font-semibold tracking-[-0.045em] sm:text-[3rem]">
                 {fiche.societe ?? "Société non renseignée"}
@@ -121,6 +134,7 @@ export default async function PageFiche({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {imprimable && (
               <Link
                 href={`/impression/${fiche.id}`}
                 target="_blank"
@@ -143,21 +157,18 @@ export default async function PageFiche({
                   </svg>
                 </span>
               </Link>
+              )}
 
-              {session.role === "admin" && fiche.statut === "signee" && (
+              {admin && fiche.statut === "signee" && !fiche.archivee && (
                 <BoutonRouvrir id={fiche.id} numero={fiche.numero} />
               )}
 
-              {session.role === "admin" && (
-                <form action={supprimerFiche}>
-                  <input type="hidden" name="id" value={fiche.id} />
-                  <button
-                    type="submit"
-                    className="rounded-full px-4 py-3 text-[0.82rem] text-ink-faint transition-all duration-500 ease-mass hover:bg-rouille/10 hover:text-rouille active:scale-[0.97]"
-                  >
-                    Supprimer
-                  </button>
-                </form>
+              {admin && (
+                <BoutonArchiver
+                  id={fiche.id}
+                  numero={fiche.numero}
+                  archivee={fiche.archivee}
+                />
               )}
             </div>
           </div>
@@ -177,11 +188,56 @@ export default async function PageFiche({
         </p>
       )}
 
+      {scanAjoute && (
+        <p className="rounded-2xl bg-navy/10 px-5 py-3.5 text-[0.85rem] text-navy">
+          Scan associé. La fiche est désormais « Réussie » : elle n&apos;est
+          plus modifiable ni imprimable.
+        </p>
+      )}
+
+      {scanRetire && (
+        <p className="rounded-2xl bg-amber/10 px-5 py-3.5 text-[0.85rem] text-amber">
+          Scan retiré. La fiche a retrouvé son statut précédent.
+        </p>
+      )}
+
+      {desarchivee && (
+        <p className="rounded-2xl bg-jade/10 px-5 py-3.5 text-[0.85rem] text-jade">
+          Fiche désarchivée : elle est de retour dans le registre.
+        </p>
+      )}
+
+      {fiche.archivee && (
+        <p className="rounded-2xl bg-ink/[0.05] px-5 py-3.5 text-[0.85rem] text-ink-soft">
+          Fiche archivée
+          {fiche.archivee_le ? ` le ${formaterDateHeure(fiche.archivee_le)}` : ""} —
+          consultation uniquement.
+        </p>
+      )}
+
       {erreur && MESSAGES_ERREUR[erreur] && (
         <p className="rounded-2xl bg-rouille/10 px-5 py-3.5 text-[0.85rem] text-rouille">
           {MESSAGES_ERREUR[erreur]}
         </p>
       )}
+
+      <Reveler delai={60}>
+        <ScanFiche
+          id={fiche.id}
+          numero={fiche.numero}
+          scan={
+            fiche.scan_chemin
+              ? {
+                  nom: fiche.scan_nom,
+                  taille: fiche.scan_taille,
+                  ajouteLe: fiche.scan_ajoute_le,
+                }
+              : null
+          }
+          peutAssocier={!fiche.archivee}
+          admin={admin}
+        />
+      </Reveler>
 
       <Reveler delai={90}>
         <FicheFormulaire
