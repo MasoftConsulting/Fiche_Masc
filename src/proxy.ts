@@ -51,11 +51,11 @@ export default async function proxy(request: NextRequest) {
         request.headers.get("purpose") === "prefetch";
 
       if (!prechargement) {
-        const contenu = {
-          id: payload.id ?? null,
-          technicien: payload.technicien,
-          role: payload.role,
-        };
+        // On recopie TOUT le contenu du jeton (dont `mfa: true`, exigé
+        // ci-dessus) : seules les dates d'émission et d'expiration changent.
+        const { iat, exp, ...contenu } = payload;
+        void iat;
+        void exp;
         const nouveau = await new SignJWT(contenu)
           .setProtectedHeader({ alg: "HS256" })
           .setIssuedAt()
