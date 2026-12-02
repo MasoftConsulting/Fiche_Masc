@@ -3,7 +3,7 @@ import { lireSession } from "@/lib/session";
 import { estPeriode, listerFiches } from "@/lib/fiches";
 import { avecBOM, versCSV, type Colonne } from "@/lib/csv";
 import { formaterDate, dureeIntervention } from "@/lib/format";
-import { labelType } from "@/lib/types";
+import { labelStatut, labelType } from "@/lib/types";
 import { supabaseConfigure } from "@/lib/supabase";
 
 /**
@@ -38,6 +38,7 @@ export async function GET(req: NextRequest) {
     technicienId: admin ? sp.get("technicien") ?? undefined : undefined,
     limiteA: admin ? null : session.id,
     periode,
+    archives: sp.get("vue") === "archives",
     // Volontairement très large : l'export n'est pas paginé, l'utilisateur
     // veut tout ce qui correspond au filtre courant.
     limite: 10_000,
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
     heure_depart: f.heure_depart ?? "",
     duree: dureeIntervention(f.heure_arrivee, f.heure_depart) ?? "",
     resultat: f.resultat ?? "",
-    statut: f.statut === "signee" ? "Signée" : "Brouillon",
+    statut: labelStatut(f.statut) + (f.archivee ? " (archivée)" : ""),
     facturable: f.facturable ?? "",
   }));
 

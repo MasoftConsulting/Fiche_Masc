@@ -117,7 +117,7 @@ export async function listerTechniciensAvecStats(): Promise<TechnicienAvecStats[
     return {
       ...technicien,
       total: siennes.length,
-      signees: siennes.filter((l) => l.statut === "signee").length,
+      signees: siennes.filter((l) => l.statut === "signee" || l.statut === "reussie").length,
       brouillons: siennes.filter((l) => l.statut === "brouillon").length,
       mois: siennes.filter((l) => new Date(l.created_at) >= debutMois).length,
       derniere: dates.length > 0 ? dates[dates.length - 1] : null,

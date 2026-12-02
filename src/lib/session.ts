@@ -2,6 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
+import { COOKIE_SESSION, DELAI_INACTIVITE_MINUTES } from "./inactivite";
 
 /**
  * Accès à la plateforme.
@@ -14,10 +15,13 @@ import { SignJWT, jwtVerify } from "jose";
  *
  * La session tient dans un cookie httpOnly signé (HS256) : illisible en
  * JavaScript, non falsifiable côté client.
+ *
+ * Durée glissante : le jeton expire 30 minutes après la dernière requête. Le
+ * proxy le re-signe à chaque passage, et la page envoie un signal de présence
+ * tant que l'utilisateur interagit (voir components/surveillance-inactivite).
  */
 
-const COOKIE = "masc_fiche";
-const DUREE_JOURS = 30;
+const COOKIE = COOKIE_SESSION;
 
 export type Session = {
   /** null pour l'administrateur d'amorçage, qui n'a pas de ligne en base. */
@@ -82,7 +86,7 @@ export async function ouvrirSession(session: Session) {
   const jeton = await new SignJWT({ ...session, mfa: true })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(`${DUREE_JOURS}d`)
+    .setExpirationTime(`${DELAI_INACTIVITE_MINUTES}m`)
     .sign(new TextEncoder().encode(cle));
 
   const store = await cookies();
@@ -91,7 +95,7 @@ export async function ouvrirSession(session: Session) {
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: DUREE_JOURS * 24 * 60 * 60,
+    maxAge: DELAI_INACTIVITE_MINUTES * 60,
   });
 }
 

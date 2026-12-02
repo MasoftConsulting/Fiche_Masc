@@ -17,6 +17,12 @@ export const ACTIONS = {
   FICHE_MODIFICATION: "fiche.modification",
   FICHE_SIGNATURE: "fiche.signature",
   FICHE_SUPPRESSION: "fiche.suppression",
+  /** Ancienne action (réouverture d'une fiche signée), gardée pour l'historique. */
+  FICHE_REOUVERTURE: "fiche.reouverture",
+  FICHE_SCAN: "fiche.scan",
+  FICHE_SCAN_RETRAIT: "fiche.scan_retrait",
+  FICHE_ARCHIVAGE: "fiche.archivage",
+  FICHE_DESARCHIVAGE: "fiche.desarchivage",
   // Techniciens
   TECHNICIEN_CREATION: "technicien.creation",
   TECHNICIEN_MODIFICATION: "technicien.modification",
@@ -39,6 +45,7 @@ export const ACTIONS = {
   // Sessions
   SESSION_CONNEXION: "session.connexion",
   SESSION_DECONNEXION: "session.deconnexion",
+  SESSION_INACTIVITE: "session.inactivite",
   // Sauvegarde
   BASE_EXPORT: "base.export",
 } as const;
@@ -56,6 +63,11 @@ export const LABELS_ACTION: Record<ActionJournal, string> = {
   [ACTIONS.FICHE_MODIFICATION]: "Fiche modifiée",
   [ACTIONS.FICHE_SIGNATURE]: "Fiche signée",
   [ACTIONS.FICHE_SUPPRESSION]: "Fiche supprimée",
+  [ACTIONS.FICHE_REOUVERTURE]: "Fiche rouverte",
+  [ACTIONS.FICHE_SCAN]: "Scan associé",
+  [ACTIONS.FICHE_SCAN_RETRAIT]: "Scan retiré",
+  [ACTIONS.FICHE_ARCHIVAGE]: "Fiche archivée",
+  [ACTIONS.FICHE_DESARCHIVAGE]: "Fiche désarchivée",
   [ACTIONS.TECHNICIEN_CREATION]: "Technicien créé",
   [ACTIONS.TECHNICIEN_MODIFICATION]: "Technicien modifié",
   [ACTIONS.TECHNICIEN_DESACTIVATION]: "Technicien désactivé",
@@ -73,6 +85,7 @@ export const LABELS_ACTION: Record<ActionJournal, string> = {
   [ACTIONS.EQUIPEMENT_SUPPRESSION]: "Équipement supprimé",
   [ACTIONS.SESSION_CONNEXION]: "Connexion",
   [ACTIONS.SESSION_DECONNEXION]: "Déconnexion",
+  [ACTIONS.SESSION_INACTIVITE]: "Déconnexion (inactivité)",
   [ACTIONS.BASE_EXPORT]: "Base exportée",
 };
 
@@ -82,6 +95,7 @@ export function tonAction(action: string): "jade" | "rouille" | "amber" | "neutr
   if (action.endsWith(".creation")) return "jade";
   if (
     action === ACTIONS.FICHE_SIGNATURE ||
+    action === ACTIONS.FICHE_SCAN ||
     action === ACTIONS.TECHNICIEN_CODE_REGENE
   ) {
     return "jade";
@@ -89,6 +103,9 @@ export function tonAction(action: string): "jade" | "rouille" | "amber" | "neutr
   if (
     action === ACTIONS.TECHNICIEN_DESACTIVATION ||
     action === ACTIONS.FICHE_MODIFICATION ||
+    action === ACTIONS.FICHE_REOUVERTURE ||
+    action === ACTIONS.FICHE_ARCHIVAGE ||
+    action === ACTIONS.FICHE_SCAN_RETRAIT ||
     action.endsWith(".modification")
   ) {
     return "amber";

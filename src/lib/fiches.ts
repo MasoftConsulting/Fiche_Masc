@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "./supabase";
-import type { Fiche } from "./types";
+import { estStatut, type Fiche } from "./types";
 
 const TABLE = "fiches_intervention";
 
@@ -20,6 +20,8 @@ export type Filtres = {
   limiteA?: string | null;
   /** Filtre temporel : 7 derniers jours, mois courant, année courante. */
   periode?: Periode | null;
+  /** true : onglet « Archivées » ; false/absent : registre courant. */
+  archives?: boolean;
   page?: number;
   limite?: number;
 };
@@ -78,9 +80,10 @@ export async function listerFiches(
     .from(TABLE)
     .select("*", { count: "exact" })
     .order("created_at", { ascending: false })
-    .range(debut, fin);
+    .range(debut, fin)
+    .eq("archivee", Boolean(filtres.archives));
 
-  if (filtres.statut === "brouillon" || filtres.statut === "signee") {
+  if (estStatut(filtres.statut)) {
     requete = requete.eq("statut", filtres.statut);
   }
   if (filtres.technicienId === SANS_TECHNICIEN) {
@@ -184,7 +187,7 @@ export async function prochainNumero(): Promise<string> {
 
 export async function compterParStatut(limiteA?: string | null) {
   const supabase = createAdminClient();
-  const vide = { total: 0, brouillon: 0, signee: 0, mois: 0 };
+  const vide = { total: 0, brouillon: 0, signee: 0, reussie: 0, mois: 0, archivees: 0 };
   if (!supabase) return vide;
 
   const debutMois = new Date();
@@ -192,26 +195,31 @@ export async function compterParStatut(limiteA?: string | null) {
   debutMois.setHours(0, 0, 0, 0);
   const isoDebutMois = debutMois.toISOString();
 
-  const base = () => {
+  const base = (archivee = false) => {
     let q = supabase
       .from(TABLE)
-      .select("*", { count: "exact", head: true });
+      .select("*", { count: "exact", head: true })
+      .eq("archivee", archivee);
     if (limiteA) q = q.eq("technicien_id", limiteA);
     return q;
   };
 
-  const [total, brouillon, signee, mois] = await Promise.all([
+  const [total, brouillon, signee, reussie, mois, archivees] = await Promise.all([
     base(),
     base().eq("statut", "brouillon"),
     base().eq("statut", "signee"),
+    base().eq("statut", "reussie"),
     base().gte("created_at", isoDebutMois),
+    base(true),
   ]);
 
   return {
     total: total.count ?? 0,
     brouillon: brouillon.count ?? 0,
     signee: signee.count ?? 0,
+    reussie: reussie.count ?? 0,
     mois: mois.count ?? 0,
+    archivees: archivees.count ?? 0,
   };
 }
 
@@ -224,6 +232,10 @@ export type FicheResume = {
   statut: string;
   client_id: string;
   created_at: string;
+  /** Auteur de la fiche, pour savoir si l'utilisateur courant peut l'ouvrir. */
+  technicien_id: string | null;
+  /** Nom figé du technicien, tel qu'affiché sur la fiche. */
+  technicien: string | null;
 };
 
 /**
@@ -248,7 +260,9 @@ export async function historiqueParClient(
 
   const { data, error } = await supabase
     .from(TABLE)
-    .select("id, numero, date_intervention, resultat, statut, client_id, created_at")
+    .select(
+      "id, numero, date_intervention, resultat, statut, client_id, created_at, technicien_id, technicien",
+    )
     .in("client_id", clientIds)
     .order("created_at", { ascending: false });
 

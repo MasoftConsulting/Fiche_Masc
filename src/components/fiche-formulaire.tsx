@@ -6,7 +6,13 @@ import { useFormStatus } from "react-dom";
 import { enregistrerFiche, type EtatFormulaire } from "@/app/actions";
 import { LogoComplet } from "./marque";
 import { SignaturePad } from "./signature-pad";
-import { RESULTATS, TESTS_EFFECTUES, TYPES_INTERVENTION, type Fiche } from "@/lib/types";
+import {
+  RESULTATS,
+  TESTS_EFFECTUES,
+  TYPES_INTERVENTION,
+  labelStatut,
+  type Fiche,
+} from "@/lib/types";
 import type { Client } from "@/lib/clients";
 import type { Equipement } from "@/lib/equipements";
 import type { Contact } from "@/lib/contacts";
@@ -19,6 +25,13 @@ import type { FicheResume } from "@/lib/fiches";
  * 9). Deux champs structurants en tête des sections 1 et 3 — le client et
  * l'équipement — recopient leurs informations dans les champs texte, qui
  * restent éditables et servent de snapshot pour l'impression.
+ *
+ * Restrictions (toujours revérifiées côté serveur) :
+ *  - fiche signée : lecture seule pour le technicien, modifiable par l'admin ;
+ *  - fiche scannée (réussie) ou archivée : lecture seule pour tous ;
+ *  - sections 1 et 3 (client, matériel) : réservées à l'administrateur.
+ *    Les champs sont en `readOnly` et non `disabled`, sinon le navigateur ne
+ *    les transmettrait pas au serveur.
  */
 export function FicheFormulaire({
   fiche,
@@ -31,6 +44,9 @@ export function FicheFormulaire({
   contacts,
   historique,
   verrouillee = false,
+  imprimable = true,
+  sectionsReservees = false,
+  messageVerrou,
 }: {
   fiche?: Fiche;
   numeroPropose?: string;
@@ -44,9 +60,16 @@ export function FicheFormulaire({
   equipements: Equipement[];
   contacts: Contact[];
   historique: Record<string, FicheResume[]>;
-  /** Fiche signée consultée par un technicien : lecture seule. */
+  /** Lecture seule : signée (technicien), scannée ou archivée. */
   verrouillee?: boolean;
+  /** Fiche scannée : plus d'aperçu d'impression. */
+  imprimable?: boolean;
+  /** Technicien : sections 1 et 3 non modifiables. */
+  sectionsReservees?: boolean;
+  /** Message affiché dans la barre d'actions quand la fiche est verrouillée. */
+  messageVerrou?: string;
 }) {
+  const R = sectionsReservees;
   const [etat, action] = useActionState<EtatFormulaire, FormData>(enregistrerFiche, {});
   const v = fiche;
 
@@ -238,6 +261,7 @@ export function FicheFormulaire({
                 className="champ"
                 value={clientId}
                 onChange={(e) => changerClient(e.target.value)}
+                disabled={R}
               >
                 <option value="">— Aucun (saisie libre) —</option>
                 {clients.map((c) => (
@@ -247,8 +271,9 @@ export function FicheFormulaire({
                 ))}
               </select>
               <p className="mt-2 text-[0.72rem] text-ink-soft">
-                Remplit automatiquement les champs ci-dessous. Vous pouvez les
-                modifier ensuite si l&apos;intervention a lieu ailleurs.
+                {R
+                  ? "Client et matériel sont fixés par l'administrateur à l'affectation."
+                  : "Remplit automatiquement les champs ci-dessous. Vous pouvez les modifier ensuite si l'intervention a lieu ailleurs."}
               </p>
             </label>
 
@@ -259,7 +284,7 @@ export function FicheFormulaire({
                   className="champ"
                   value={contactId}
                   onChange={(e) => changerContact(e.target.value)}
-                  disabled={contactsDuClient.length === 0}
+                  disabled={R || contactsDuClient.length === 0}
                 >
                   <option value="">
                     {contactsDuClient.length > 0
@@ -287,7 +312,7 @@ export function FicheFormulaire({
                   className="champ"
                   value={equipementId}
                   onChange={(e) => changerEquipement(e.target.value)}
-                  disabled={equipementsDuClient.length === 0}
+                  disabled={R || equipementsDuClient.length === 0}
                 >
                   <option value="">
                     {equipementsDuClient.length > 0
@@ -321,6 +346,7 @@ export function FicheFormulaire({
             <Champ label="Société *">
               <input
                 name="societe"
+                readOnly={R}
                 className="champ"
                 value={societe}
                 onChange={(e) => setSociete(e.target.value)}
@@ -331,6 +357,7 @@ export function FicheFormulaire({
             <Champ label="Adresse">
               <input
                 name="adresse"
+                readOnly={R}
                 className="champ"
                 value={adresse}
                 onChange={(e) => setAdresse(e.target.value)}
@@ -340,6 +367,7 @@ export function FicheFormulaire({
             <Champ label="Contact">
               <input
                 name="contact"
+                readOnly={R}
                 className="champ"
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
@@ -349,6 +377,7 @@ export function FicheFormulaire({
             <Champ label="Téléphone">
               <input
                 name="telephone"
+                readOnly={R}
                 type="tel"
                 className="champ"
                 value={telephone}
@@ -358,6 +387,7 @@ export function FicheFormulaire({
             <Champ label="Email">
               <input
                 name="email"
+                readOnly={R}
                 type="email"
                 className="champ"
                 value={email}
@@ -419,6 +449,7 @@ export function FicheFormulaire({
             <Champ label="Marque / Modèle">
               <input
                 name="marque_modele"
+                readOnly={R}
                 className="champ"
                 value={marqueModele}
                 onChange={(e) => setMarqueModele(e.target.value)}
@@ -427,6 +458,7 @@ export function FicheFormulaire({
             <Champ label="N° de série">
               <input
                 name="numero_serie"
+                readOnly={R}
                 className="champ font-mono"
                 value={numeroSerie}
                 onChange={(e) => setNumeroSerie(e.target.value)}
@@ -435,6 +467,7 @@ export function FicheFormulaire({
             <Champ label="Adresse IP">
               <input
                 name="adresse_ip"
+                readOnly={R}
                 className="champ font-mono"
                 value={adresseIp}
                 onChange={(e) => setAdresseIp(e.target.value)}
@@ -444,6 +477,7 @@ export function FicheFormulaire({
             <Champ label="Localisation">
               <input
                 name="localisation"
+                readOnly={R}
                 className="champ"
                 value={localisation}
                 onChange={(e) => setLocalisation(e.target.value)}
@@ -589,7 +623,12 @@ export function FicheFormulaire({
         </p>
       )}
 
-      <BarreActions id={v?.id} verrouillee={verrouillee} />
+      <BarreActions
+        id={v?.id}
+        verrouillee={verrouillee}
+        imprimable={imprimable}
+        message={messageVerrou}
+      />
     </form>
   );
 }
@@ -718,10 +757,12 @@ function HistoriqueClient({
                 className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] ${
                   entree.statut === "signee"
                     ? "bg-jade/10 text-jade"
-                    : "bg-amber/10 text-amber"
+                    : entree.statut === "reussie"
+                      ? "bg-navy/10 text-navy"
+                      : "bg-amber/10 text-amber"
                 }`}
               >
-                {entree.statut === "signee" ? "signée" : "brouillon"}
+                {labelStatut(entree.statut).toLowerCase()}
               </span>
             </Link>
           </li>
@@ -741,7 +782,17 @@ function formaterDateCourte(valeur: string) {
   });
 }
 
-function BarreActions({ id, verrouillee }: { id?: string; verrouillee?: boolean }) {
+function BarreActions({
+  id,
+  verrouillee,
+  imprimable = true,
+  message,
+}: {
+  id?: string;
+  verrouillee?: boolean;
+  imprimable?: boolean;
+  message?: string;
+}) {
   const { useFormStatus: _useFormStatus } = { useFormStatus };
   const { pending } = useFormStatus();
 
@@ -753,13 +804,15 @@ function BarreActions({ id, verrouillee }: { id?: string; verrouillee?: boolean 
       <div className="rounded-full border border-white/60 bg-white/70 p-2 shadow-souleve backdrop-blur-2xl">
         <div className="flex flex-col items-center gap-2 sm:flex-row sm:justify-between sm:pl-5">
           <p className="hidden text-[0.78rem] text-ink-soft sm:block">
-            {verrouillee
+            {message
+              ? message
+              : verrouillee
               ? "Fiche signée — lecture seule. Seul un administrateur peut la modifier."
               : `${id ? "Modification de la fiche" : "Nouvelle fiche"} — les champs vides restent vides à l'impression.`}
           </p>
 
           <div className="flex w-full gap-2 sm:w-auto">
-            {id && (
+            {id && imprimable && (
               <Link
                 href={`/impression/${id}`}
                 target="_blank"

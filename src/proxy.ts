@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { jwtVerify } from "jose";
+import { SignJWT, jwtVerify } from "jose";
+import { COOKIE_SESSION, DELAI_INACTIVITE_MINUTES } from "@/lib/inactivite";
 
 /**
  * Garde d'accès globale.
@@ -9,6 +10,10 @@ import { jwtVerify } from "jose";
  * refusée ici, avant même d'atteindre le layout. C'est la première des trois
  * barrières — le layout de /admin et chaque Server Action revérifient de leur
  * côté, car une Server Action est une route HTTP à part entière.
+ *
+ * Inactivité : le jeton expire 30 minutes après sa signature. Chaque requête
+ * authentifiée (hors préchargement automatique de liens) le re-signe pour 30
+ * nouvelles minutes. Sans requête pendant 30 minutes, la session est perdue.
  */
 
 // /hors-ligne est mise en cache par le service worker à l'installation, avant
@@ -21,7 +26,7 @@ export default async function proxy(request: NextRequest) {
 
   if (PUBLIC.some((p) => pathname.startsWith(p))) return NextResponse.next();
 
-  const jeton = request.cookies.get("masc_fiche")?.value;
+  const jeton = request.cookies.get(COOKIE_SESSION)?.value;
   const secret = process.env.SESSION_SECRET;
 
   if (jeton && secret && secret.length >= 32) {
@@ -37,7 +42,36 @@ export default async function proxy(request: NextRequest) {
         return NextResponse.redirect(refus);
       }
 
-      return NextResponse.next();
+      const reponse = NextResponse.next();
+
+      // Un préchargement de lien n'est pas une action de l'utilisateur : il ne
+      // doit pas prolonger la session.
+      const prechargement =
+        request.headers.get("next-router-prefetch") === "1" ||
+        request.headers.get("purpose") === "prefetch";
+
+      if (!prechargement) {
+        // On recopie TOUT le contenu du jeton (dont `mfa: true`, exigé
+        // ci-dessus) : seules les dates d'émission et d'expiration changent.
+        const { iat, exp, ...contenu } = payload;
+        void iat;
+        void exp;
+        const nouveau = await new SignJWT(contenu)
+          .setProtectedHeader({ alg: "HS256" })
+          .setIssuedAt()
+          .setExpirationTime(`${DELAI_INACTIVITE_MINUTES}m`)
+          .sign(new TextEncoder().encode(secret));
+
+        reponse.cookies.set(COOKIE_SESSION, nouveau, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === "production",
+          sameSite: "lax",
+          path: "/",
+          maxAge: DELAI_INACTIVITE_MINUTES * 60,
+        });
+      }
+
+      return reponse;
     } catch {
       // Signature invalide ou jeton expiré : on redirige comme un anonyme.
     }

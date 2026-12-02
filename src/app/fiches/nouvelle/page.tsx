@@ -15,6 +15,10 @@ export default async function PageNouvelleFiche() {
   const session = await lireSession();
   if (!session) redirect("/connexion");
 
+  // Seul l'administrateur crée une fiche : les sections 1 et 3 (client,
+  // matériel) lui sont réservées. Le technicien y accède par affectation.
+  if (session.role !== "admin") redirect("/fiches");
+
   const [numero, clients, equipements, contacts, techniciens] = await Promise.all([
     prochainNumero(),
     listerClients(),
