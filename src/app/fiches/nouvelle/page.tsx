@@ -15,8 +15,8 @@ export default async function PageNouvelleFiche() {
   const session = await lireSession();
   if (!session) redirect("/connexion");
 
-  // Seul l'administrateur peut créer une fiche. Un technicien y accède par
-  // affectation depuis son registre.
+  // Seul l'administrateur crée une fiche : les sections 1 et 3 (client,
+  // matériel) lui sont réservées. Le technicien y accède par affectation.
   if (session.role !== "admin") redirect("/fiches");
 
   const [numero, clients, equipements, contacts, techniciens] = await Promise.all([
@@ -27,13 +27,12 @@ export default async function PageNouvelleFiche() {
     listerTechniciens(),
   ]);
 
+  // Historique groupé par client — une seule requête pour tous les clients
+  // susceptibles d'être sélectionnés dans le formulaire.
   const historique = await historiqueParClient(
     clients.map((c) => c.id),
     5,
   );
-
-  // Seuls les comptes en base peuvent être affectés.
-  const affectables = techniciens.filter((t) => t.actif);
 
   return (
     <div className="space-y-8">
@@ -65,17 +64,15 @@ export default async function PageNouvelleFiche() {
       <Reveler delai={90}>
         <FicheFormulaire
           numeroPropose={numero}
-          technicienParDefaut={session.technicien}
+          techniciens={techniciens
+            .filter((t) => t.actif)
+            .map((t) => ({ id: t.id, nom: t.nom }))}
+          technicienParDefaut={session.id}
+          peutAttribuer={session.role === "admin"}
           clients={clients}
           equipements={equipements}
           contacts={contacts}
           historique={historique}
-          techniciens={affectables}
-          sessionUtilisateur={{
-            id: session.id,
-            role: session.role,
-            technicien: session.technicien,
-          }}
         />
       </Reveler>
     </div>

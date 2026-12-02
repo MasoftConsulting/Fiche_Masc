@@ -6,11 +6,11 @@ import { FormulaireConnexion } from "./formulaire";
 export default async function PageConnexion({
   searchParams,
 }: {
-  searchParams: Promise<{ suite?: string; inactif?: string }>;
+  searchParams: Promise<{ suite?: string; expire?: string; inactif?: string }>;
 }) {
   if (await lireSession()) redirect("/fiches");
 
-  const { suite, inactif } = await searchParams;
+  const { suite, expire, inactif } = await searchParams;
   const configure = sessionConfiguree();
 
   return (
@@ -59,8 +59,14 @@ export default async function PageConnexion({
               </p>
             </div>
 
+            {expire && (
+              <p className="mb-5 rounded-2xl bg-ink/[0.04] px-4 py-3 text-[0.82rem] text-ink-soft">
+                La vérification a expiré. Saisissez à nouveau votre code d&apos;accès.
+              </p>
+            )}
+
             {inactif && (
-              <p className="mb-6 rounded-2xl bg-amber/10 px-4 py-3 text-[0.82rem] leading-relaxed text-amber">
+              <p className="mb-5 rounded-2xl bg-amber/10 px-4 py-3 text-[0.82rem] leading-relaxed text-amber">
                 Vous avez été déconnecté après 30 minutes d&apos;inactivité.
                 Reconnectez-vous pour continuer.
               </p>

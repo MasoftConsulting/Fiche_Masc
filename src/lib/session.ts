@@ -62,25 +62,8 @@ export function hacherCode(code: string) {
   return createHmac("sha256", cle).update(code.trim()).digest("hex");
 }
 
-/**
- * Hash d'un code MFA (6 chiffres).
- *
- * On préfixe avec "mfa:" pour garantir qu'un code MFA ne peut jamais
- * produire le même hash qu'un code d'accès technicien (même secret HMAC,
- * mais chaînes d'entrée différentes). Cela évite toute confusion entre les
- * deux systèmes.
- *
- * Déterministe : la vérification se fait en une seule requête indexée sur
- * `code_hash`.
- */
-export function hacherCodeMfa(code: string) {
-  const cle = secret();
-  if (!cle) throw new Error("SESSION_SECRET manquant ou trop court (32 caractères minimum)");
-  return createHmac("sha256", cle).update(`mfa:${code.trim()}`).digest("hex");
-}
-
 /** Comparaison en temps constant (évite l'attaque par chronométrage). */
-function memeCode(a: string, b: string) {
+export function memeCode(a: string, b: string) {
   const ta = Buffer.from(a);
   const tb = Buffer.from(b);
   if (ta.length !== tb.length) return false;
@@ -97,7 +80,10 @@ export async function ouvrirSession(session: Session) {
   const cle = secret();
   if (!cle) throw new Error("SESSION_SECRET manquant ou trop court (32 caractères minimum)");
 
-  const jeton = await new SignJWT({ ...session })
+  // `mfa` atteste que la double authentification a eu lieu. Le proxy et
+  // lireSession() refusent tout jeton qui ne le porte pas : les sessions
+  // ouvertes avant la mise en place du code par e-mail sont donc invalidées.
+  const jeton = await new SignJWT({ ...session, mfa: true })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${DELAI_INACTIVITE_MINUTES}m`)
@@ -122,6 +108,7 @@ export async function lireSession(): Promise<Session | null> {
 
   try {
     const { payload } = await jwtVerify(jeton, new TextEncoder().encode(cle));
+    if (payload.mfa !== true) return null;
     return {
       id: payload.id ? String(payload.id) : null,
       technicien: String(payload.technicien ?? ""),
@@ -143,70 +130,78 @@ export async function fermerSession() {
   (await cookies()).delete(COOKIE);
 }
 
-/* --------------------------------------------------- pré-session MFA */
+/* ------------------------------------------------ double authentification */
 
 /**
- * Cookie de pré-session, distinct du cookie de session définitif.
+ * Entre la saisie du code d'accès et celle du code reçu par e-mail, l'identité
+ * en attente tient dans un second cookie, de courte durée.
  *
- * Entre la saisie du code d'accès et la validation du code MFA, l'utilisateur
- * n'est PAS authentifié : il ne peut accéder à aucune page protégée. Ce
- * cookie sert uniquement à identifier qui est en train de finaliser sa
- * connexion, pour savoir à qui le code à 6 chiffres a été envoyé.
- *
- * Durée courte (10 minutes) : si l'utilisateur ne saisit pas son code dans
- * ce délai, il repart de la page de connexion.
+ * Il est signé avec une clé dérivée, distincte de celle des sessions : recopié
+ * dans le cookie de session, il serait rejeté. Sans cela, le simple fait de
+ * connaître le code d'accès suffirait à fabriquer une session.
  */
-const COOKIE_EN_ATTENTE = "masc_fiche_attente";
-const DUREE_EN_ATTENTE_MINUTES = 10;
 
-export type SessionEnAttente = {
-  id: string | null;
-  technicien: string;
-  role: "technicien" | "admin";
-  /** Adresse email à laquelle le code a été envoyé. */
+const COOKIE_DEFI = "masc_fiche_defi";
+export const DUREE_DEFI_MINUTES = 10;
+
+export type Defi = {
+  /** Ligne de `codes_mfa` à laquelle le code saisi sera comparé. */
+  defiId: string;
+  session: Session;
   email: string;
+  suite: string;
 };
 
-export async function ouvrirSessionEnAttente(s: SessionEnAttente) {
+function cleDefi() {
   const cle = secret();
-  if (!cle) throw new Error("SESSION_SECRET manquant");
+  return cle ? new TextEncoder().encode(`${cle}:double-authentification`) : null;
+}
 
-  const jeton = await new SignJWT({ ...s })
+export async function ouvrirDefi(defi: Defi) {
+  const cle = cleDefi();
+  if (!cle) throw new Error("SESSION_SECRET manquant ou trop court (32 caractères minimum)");
+
+  const jeton = await new SignJWT({ ...defi })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(`${DUREE_EN_ATTENTE_MINUTES}m`)
-    .sign(new TextEncoder().encode(cle));
+    .setExpirationTime(`${DUREE_DEFI_MINUTES}m`)
+    .sign(cle);
 
-  const store = await cookies();
-  store.set(COOKIE_EN_ATTENTE, jeton, {
+  (await cookies()).set(COOKIE_DEFI, jeton, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: DUREE_EN_ATTENTE_MINUTES * 60,
+    maxAge: DUREE_DEFI_MINUTES * 60,
   });
 }
 
-export async function lireSessionEnAttente(): Promise<SessionEnAttente | null> {
-  const cle = secret();
+export async function lireDefi(): Promise<Defi | null> {
+  const cle = cleDefi();
   if (!cle) return null;
 
-  const jeton = (await cookies()).get(COOKIE_EN_ATTENTE)?.value;
+  const jeton = (await cookies()).get(COOKIE_DEFI)?.value;
   if (!jeton) return null;
 
   try {
-    const { payload } = await jwtVerify(jeton, new TextEncoder().encode(cle));
+    const { payload } = await jwtVerify(jeton, cle);
+    const session = payload.session as Partial<Session> | undefined;
+    if (!payload.defiId || !payload.email || !session) return null;
     return {
-      id: payload.id ? String(payload.id) : null,
-      technicien: String(payload.technicien ?? ""),
-      role: payload.role === "admin" ? "admin" : "technicien",
-      email: String(payload.email ?? ""),
+      defiId: String(payload.defiId),
+      email: String(payload.email),
+      suite: String(payload.suite ?? "/fiches"),
+      session: {
+        id: session.id ? String(session.id) : null,
+        technicien: String(session.technicien ?? ""),
+        role: session.role === "admin" ? "admin" : "technicien",
+      },
     };
   } catch {
     return null;
   }
 }
 
-export async function fermerSessionEnAttente() {
-  (await cookies()).delete(COOKIE_EN_ATTENTE);
+export async function fermerDefi() {
+  (await cookies()).delete(COOKIE_DEFI);
 }

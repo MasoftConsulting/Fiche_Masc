@@ -10,8 +10,6 @@ import {
   RESULTATS,
   TESTS_EFFECTUES,
   TYPES_INTERVENTION,
-  ficheImprimable,
-  ficheVerrouillee,
   labelStatut,
   type Fiche,
 } from "@/lib/types";
@@ -19,78 +17,91 @@ import type { Client } from "@/lib/clients";
 import type { Equipement } from "@/lib/equipements";
 import type { Contact } from "@/lib/contacts";
 import type { FicheResume } from "@/lib/fiches";
-import type { Technicien } from "@/lib/techniciens";
 
 /**
  * Saisie de la fiche d'intervention.
  *
- * Trois niveaux de restriction :
+ * L'ordre et les intitulés suivent exactement le document papier (sections 1 à
+ * 9). Deux champs structurants en tête des sections 1 et 3 — le client et
+ * l'équipement — recopient leurs informations dans les champs texte, qui
+ * restent éditables et servent de snapshot pour l'impression.
  *
- *  1. Une fiche signée, scannée (réussie) ou archivée est entièrement en
- *     lecture seule (fieldset désactivé). Aucun utilisateur — technicien ou
- *     admin — ne peut la modifier. Une fiche signée peut être rouverte par
- *     un administrateur ; une fiche scannée ne l'est plus.
- *
- *  2. Un technicien affecté ne peut pas éditer les sections « Informations
- *     générales » et « Matériel concerné » : ces valeurs sont fixées par
- *     l'administrateur au moment de l'affectation.
- *
- *  3. Le contrôle est toujours refait côté serveur (Server Action).
- *
- * Note technique importante : les inputs verrouillés sont en `readOnly`, pas
- * en `disabled`. Un champ désactivé n'est PAS transmis au serveur par le
- * navigateur — ce qui donnerait « la société est obligatoire ». `readOnly`
- * bloque l'édition tout en envoyant la valeur.
+ * Restrictions (toujours revérifiées côté serveur) :
+ *  - fiche signée : lecture seule pour le technicien, modifiable par l'admin ;
+ *  - fiche scannée (réussie) ou archivée : lecture seule pour tous ;
+ *  - sections 1 et 3 (client, matériel) : réservées à l'administrateur.
+ *    Les champs sont en `readOnly` et non `disabled`, sinon le navigateur ne
+ *    les transmettrait pas au serveur.
  */
 export function FicheFormulaire({
   fiche,
   numeroPropose,
+  techniciens,
   technicienParDefaut,
+  peutAttribuer,
   clients,
   equipements,
   contacts,
   historique,
-  techniciens,
-  sessionUtilisateur,
+  verrouillee = false,
+  imprimable = true,
+  sectionsReservees = false,
+  messageVerrou,
 }: {
   fiche?: Fiche;
   numeroPropose?: string;
-  technicienParDefaut: string;
+  /** Techniciens actifs, proposés dans la liste. */
+  techniciens: { id: string; nom: string }[];
+  /** Technicien présélectionné sur une nouvelle fiche (l'utilisateur connecté). */
+  technicienParDefaut: string | null;
+  /** Administrateur : peut choisir le technicien. Sinon, la liste est figée. */
+  peutAttribuer: boolean;
   clients: Client[];
   equipements: Equipement[];
   contacts: Contact[];
   historique: Record<string, FicheResume[]>;
-  techniciens: Technicien[];
-  sessionUtilisateur: {
-    id: string | null;
-    role: string;
-    technicien: string;
-  };
+  /** Lecture seule : signée (technicien), scannée ou archivée. */
+  verrouillee?: boolean;
+  /** Fiche scannée : plus d'aperçu d'impression. */
+  imprimable?: boolean;
+  /** Technicien : sections 1 et 3 non modifiables. */
+  sectionsReservees?: boolean;
+  /** Message affiché dans la barre d'actions quand la fiche est verrouillée. */
+  messageVerrou?: string;
 }) {
+  const R = sectionsReservees;
   const [etat, action] = useActionState<EtatFormulaire, FormData>(enregistrerFiche, {});
   const v = fiche;
-  const estAdmin = sessionUtilisateur.role === "admin";
-  const ficheSignee = v?.statut === "signee";
-  const lectureSeule = v ? ficheVerrouillee(v) : false;
-  const imprimable = v ? ficheImprimable(v) : true;
-
-  /** Sections 1 et 3 : édition réservée à l'admin. */
-  const verrouille = !estAdmin;
 
   /* ------- état contrôlé : identifiants de sélection + champs auto-remplis */
 
   const [clientId, setClientId] = useState(v?.client_id ?? "");
   const [equipementId, setEquipementId] = useState(v?.equipement_id ?? "");
-  const [contactId, setContactId] = useState("");
-  const [technicienAffecteId, setTechnicienAffecteId] = useState(
-    v?.technicien_id ?? "",
-  );
 
   const [societe, setSociete] = useState(v?.societe ?? "");
   const [adresse, setAdresse] = useState(v?.adresse ?? "");
   const [contact, setContact] = useState(v?.contact ?? "");
   const [telephone, setTelephone] = useState(v?.telephone ?? "");
   const [email, setEmail] = useState(v?.email ?? "");
+
+  // La fiche ne mémorise pas l'identifiant du contact, seulement son nom : à
+  // la réouverture, on retrouve le contact du client qui porte ce nom.
+  const [contactId, setContactId] = useState(
+    () =>
+      contacts.find((c) => c.client_id === v?.client_id && c.nom === v?.contact)?.id ?? "",
+  );
+  const [technicienId, setTechnicienId] = useState(
+    v ? (v.technicien_id ?? "") : (technicienParDefaut ?? ""),
+  );
+  // Le technicien d'une fiche existante peut avoir été désactivé : on l'ajoute
+  // à la liste pour ne pas afficher un choix vide.
+  const optionsTechniciens =
+    v?.technicien_id && !techniciens.some((t) => t.id === v.technicien_id)
+      ? [...techniciens, { id: v.technicien_id, nom: `${v.technicien ?? "Technicien"} (désactivé)` }]
+      : techniciens;
+
+  const [clientNom, setClientNom] = useState(v?.client_nom ?? "");
+  const [clientFonction, setClientFonction] = useState(v?.client_fonction ?? "");
 
   const [marqueModele, setMarqueModele] = useState(v?.marque_modele ?? "");
   const [numeroSerie, setNumeroSerie] = useState(v?.numero_serie ?? "");
@@ -101,16 +112,19 @@ export function FicheFormulaire({
 
   const changerClient = (nouvelId: string) => {
     setClientId(nouvelId);
+    // Les contacts appartiennent au client : changer de client annule le choix.
     setContactId("");
     const client = clients.find((c) => c.id === nouvelId);
     if (client) {
       setSociete(client.nom);
       setAdresse(client.adresse ?? "");
-      setContact("");
+      setContact(client.contact ?? "");
       setTelephone(client.telephone ?? "");
       setEmail(client.email ?? "");
     }
 
+    // Si l'équipement sélectionné n'appartient pas au nouveau client, on le
+    // retire : impossible de garder une machine de A sur une fiche de B.
     if (equipementId) {
       const equipCourant = equipements.find((e) => e.id === equipementId);
       if (equipCourant?.client_id !== nouvelId) {
@@ -119,14 +133,21 @@ export function FicheFormulaire({
     }
   };
 
+  /**
+   * Choisir un contact recopie ses coordonnées dans la section 1, et son nom
+   * et son poste en section 9 : c'est en général lui qui signe. Tout reste
+   * modifiable. Un contact sans téléphone ou sans e-mail laisse en place ceux
+   * du client.
+   */
   const changerContact = (nouvelId: string) => {
     setContactId(nouvelId);
     const c = contacts.find((x) => x.id === nouvelId);
-    if (c) {
-      setContact(c.nom);
-      setTelephone(c.telephone ?? "");
-      setEmail(c.email ?? "");
-    }
+    if (!c) return;
+    setContact(c.nom);
+    if (c.telephone) setTelephone(c.telephone);
+    if (c.email) setEmail(c.email);
+    setClientNom(c.nom);
+    setClientFonction(c.poste ?? "");
   };
 
   const changerEquipement = (nouvelId: string) => {
@@ -145,95 +166,57 @@ export function FicheFormulaire({
     }
   };
 
-  const equipementsDuClient = clientId
-    ? equipements.filter((e) => e.client_id === clientId)
-    : [];
-
   const contactsDuClient = clientId
     ? contacts.filter((c) => c.client_id === clientId)
+    : [];
+
+  const equipementsDuClient = clientId
+    ? equipements.filter((e) => e.client_id === clientId)
     : [];
 
   const nomClientSelectionne = clientId
     ? clients.find((c) => c.id === clientId)?.nom ?? "ce client"
     : "";
 
-  const nomTechnicienAffecte =
-    techniciens.find((t) => t.id === technicienAffecteId)?.nom ?? "";
-
   return (
     <form action={action} className="space-y-6">
       {v && <input type="hidden" name="id" value={v.id} />}
       {!v && <input type="hidden" name="numero" value={numeroPropose ?? ""} />}
 
+      {/* Identifiants de référentiel, transportés par le formulaire. */}
       <input type="hidden" name="client_id" value={clientId} />
       <input type="hidden" name="equipement_id" value={equipementId} />
-      <input type="hidden" name="technicien_id" value={technicienAffecteId} />
-      <input type="hidden" name="technicien" value={nomTechnicienAffecte} />
 
-      <header className="rounded-[2rem] bg-white/45 p-1.5 ring-1 ring-white/60 shadow-flottant">
-        <div className="flex flex-col items-center gap-5 rounded-[calc(2rem-0.375rem)] bg-navy-deep px-6 py-6 text-center sm:flex-row sm:items-center sm:gap-6 sm:text-left">
-          <span className="shrink-0 rounded-2xl bg-white px-4 py-3">
-            <LogoComplet largeur={78} priority />
-          </span>
-
-          <div className="min-w-0 flex-1">
-            <p className="font-display text-[1.15rem] font-semibold tracking-[-0.02em] text-white sm:text-[1.3rem]">
-              MA SOFT CONSULTING
-            </p>
-            <p className="mt-1.5 text-[0.72rem] leading-relaxed text-white/55">
-              Solutions d&apos;impression · Maintenance · Installation · Configuration
-            </p>
-          </div>
-
-          <div className="shrink-0 sm:text-right">
-            <p className="font-display text-[0.98rem] font-semibold text-white">
-              Fiche d&apos;intervention
-            </p>
-            <p className="mt-1.5 inline-flex items-center gap-1.5 text-[0.65rem] text-[#ffd24a]">
-              <span className="h-1.5 w-1.5 bg-[#ffd24a]" />
-              Validation client requise
-            </p>
-          </div>
-        </div>
-      </header>
-
-      {ficheSignee && !v?.archivee && (
-        <div className="rounded-2xl bg-jade/[0.08] px-5 py-4 ring-1 ring-jade/20">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-jade/15 text-jade">
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M3 8.4l3.4 3.4L13 4.6" />
-              </svg>
+      {/* Un fieldset désactivé désactive d'un coup tous les champs, listes et
+          boutons qu'il contient. */}
+      <fieldset disabled={verrouillee} className="min-w-0 space-y-6">
+        <header className="rounded-[2rem] bg-white/45 p-1.5 ring-1 ring-white/60 shadow-flottant">
+          <div className="flex flex-col items-center gap-5 rounded-[calc(2rem-0.375rem)] bg-navy-deep px-6 py-6 text-center sm:flex-row sm:items-center sm:gap-6 sm:text-left">
+            <span className="shrink-0 rounded-2xl bg-white px-4 py-3">
+              <LogoComplet largeur={78} priority />
             </span>
-            <div>
-              <p className="text-[0.85rem] font-medium text-jade">
-                Fiche signée — lecture seule
+
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-[1.15rem] font-semibold tracking-[-0.02em] text-white sm:text-[1.3rem]">
+                MA SOFT CONSULTING
               </p>
-              <p className="mt-0.5 text-[0.75rem] leading-relaxed text-ink-soft">
-                La signature du client a été enregistrée. Aucune modification
-                n&apos;est possible. Pour corriger, un administrateur doit
-                rouvrir la fiche ; la signature sera effacée et le client devra
-                signer à nouveau.
+              <p className="mt-1.5 text-[0.72rem] leading-relaxed text-white/55">
+                Solutions d&apos;impression · Maintenance · Installation · Configuration
+              </p>
+            </div>
+
+            <div className="shrink-0 sm:text-right">
+              <p className="font-display text-[0.98rem] font-semibold text-white">
+                Fiche d&apos;intervention
+              </p>
+              <p className="mt-1.5 inline-flex items-center gap-1.5 text-[0.65rem] text-[#ffd24a]">
+                <span className="h-1.5 w-1.5 bg-[#ffd24a]" />
+                Validation client requise
               </p>
             </div>
           </div>
-        </div>
-      )}
+        </header>
 
-      <fieldset
-        disabled={lectureSeule}
-        className="min-w-0 space-y-6 border-0 p-0"
-      >
         {/* ------------------------------------------------------- en-tête */}
         <Section titre="En-tête" numero="0" description="Identification de la fiche">
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
@@ -270,51 +253,43 @@ export function FicheFormulaire({
         </Section>
 
         {/* --------------------------------------------- 1. informations */}
-        <Section
-          titre="Informations générales"
-          numero="1"
-          description={
-            verrouille
-              ? "Verrouillé — contexte fixé par l'administrateur"
-              : undefined
-          }
-        >
-          <div className={verrouille ? "opacity-60" : ""}>
-            <div className="mb-6 space-y-4 rounded-2xl bg-brand/[0.05] p-4 ring-1 ring-brand/10">
-              <label className="block">
-                <span className="etiquette">Sélectionner un client</span>
-                <select
-                  className={`champ ${verrouille ? "pointer-events-none" : ""}`}
-                  value={clientId}
-                  onChange={(e) => changerClient(e.target.value)}
-                  tabIndex={verrouille ? -1 : undefined}
-                  aria-disabled={verrouille}
-                >
-                  <option value="">— Aucun (saisie libre) —</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.nom}
-                    </option>
-                  ))}
-                </select>
-              </label>
+        <Section titre="Informations générales" numero="1">
+          <div className="mb-6 rounded-2xl bg-brand/[0.05] p-4 ring-1 ring-brand/10">
+            <label className="block">
+              <span className="etiquette">Sélectionner un client</span>
+              <select
+                className="champ"
+                value={clientId}
+                onChange={(e) => changerClient(e.target.value)}
+                disabled={R}
+              >
+                <option value="">— Aucun (saisie libre) —</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nom}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-2 text-[0.72rem] text-ink-soft">
+                {R
+                  ? "Client et matériel sont fixés par l'administrateur à l'affectation."
+                  : "Remplit automatiquement les champs ci-dessous. Vous pouvez les modifier ensuite si l'intervention a lieu ailleurs."}
+              </p>
+            </label>
 
-              <label className="block">
-                <span className="etiquette">Contact de référence</span>
+            {clientId && (
+              <label className="mt-4 block">
+                <span className="etiquette">Contact chez le client</span>
                 <select
-                  className={`champ ${verrouille ? "pointer-events-none" : ""}`}
+                  className="champ"
                   value={contactId}
                   onChange={(e) => changerContact(e.target.value)}
-                  disabled={!clientId || contactsDuClient.length === 0}
-                  tabIndex={verrouille ? -1 : undefined}
-                  aria-disabled={verrouille}
+                  disabled={R || contactsDuClient.length === 0}
                 >
                   <option value="">
-                    {!clientId
-                      ? "Sélectionnez d'abord un client"
-                      : contactsDuClient.length === 0
-                        ? "Aucun contact enregistré pour ce client"
-                        : "— Aucun (saisie libre) —"}
+                    {contactsDuClient.length > 0
+                      ? "— Aucun (saisie libre) —"
+                      : "Aucun contact enregistré pour ce client"}
                   </option>
                   {contactsDuClient.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -324,96 +299,122 @@ export function FicheFormulaire({
                   ))}
                 </select>
                 <p className="mt-2 text-[0.72rem] text-ink-soft">
-                  {clientId
-                    ? "Remplit automatiquement le nom, l'email et le téléphone ci-dessous."
-                    : "Le contact dépend du client — choisissez d'abord le client."}
+                  Remplit le contact, le téléphone et l&apos;e-mail, ainsi que le nom et la
+                  fonction du signataire (section 9).
                 </p>
               </label>
+            )}
 
-              {clientId && historique[clientId]?.length > 0 && (
-                <HistoriqueClient
-                  entrees={historique[clientId]}
-                  nomClient={nomClientSelectionne}
-                  sessionUtilisateur={sessionUtilisateur}
-                />
-              )}
-            </div>
-
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Champ label="Société *">
-                <input
-                  name="societe"
-                  className="champ"
-                  value={societe}
-                  onChange={(e) => setSociete(e.target.value)}
-                  required
-                  placeholder="UTB"
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Adresse">
-                <input
-                  name="adresse"
-                  className="champ"
-                  value={adresse}
-                  onChange={(e) => setAdresse(e.target.value)}
-                  placeholder="Boulevard Circulaire, Lomé"
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Contact">
-                <input
-                  name="contact"
-                  className="champ"
-                  value={contact}
-                  onChange={(e) => setContact(e.target.value)}
-                  placeholder="Nom du contact"
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Téléphone">
-                <input
-                  name="telephone"
-                  type="tel"
-                  className="champ"
-                  value={telephone}
-                  onChange={(e) => setTelephone(e.target.value)}
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Email">
-                <input
-                  name="email"
-                  type="email"
-                  className="champ"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Technicien affecté *">
+            {clientId && (
+              <label className="mt-4 block">
+                <span className="etiquette">Équipement du client</span>
                 <select
                   className="champ"
-                  value={technicienAffecteId}
-                  onChange={(e) => setTechnicienAffecteId(e.target.value)}
-                  disabled={!estAdmin}
-                  required
+                  value={equipementId}
+                  onChange={(e) => changerEquipement(e.target.value)}
+                  disabled={R || equipementsDuClient.length === 0}
                 >
-                  <option value="">— Choisir un technicien —</option>
-                  {techniciens.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.nom}
-                      {t.role === "admin" ? " (admin)" : ""}
+                  <option value="">
+                    {equipementsDuClient.length > 0
+                      ? "— Aucun (saisie libre) —"
+                      : "Aucun équipement enregistré pour ce client"}
+                  </option>
+                  {equipementsDuClient.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.marque_modele ?? "Équipement"}
+                      {e.numero_serie ? ` · ${e.numero_serie}` : ""}
+                      {e.localisation ? ` · ${e.localisation}` : ""}
                     </option>
                   ))}
                 </select>
                 <p className="mt-2 text-[0.72rem] text-ink-soft">
-                  {estAdmin
-                    ? "Le nom choisi apparaîtra sur la fiche imprimée."
-                    : "Seul l'administrateur peut modifier l'affectation."}
+                  Remplit la marque, le numéro de série, l&apos;IP et la localisation
+                  (section 3).
                 </p>
-              </Champ>
-            </div>
+              </label>
+            )}
+
+            {clientId && historique[clientId]?.length > 0 && (
+              <HistoriqueClient
+                entrees={historique[clientId]}
+                nomClient={nomClientSelectionne}
+              />
+            )}
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Champ label="Société *">
+              <input
+                name="societe"
+                readOnly={R}
+                className="champ"
+                value={societe}
+                onChange={(e) => setSociete(e.target.value)}
+                required
+                placeholder="UTB"
+              />
+            </Champ>
+            <Champ label="Adresse">
+              <input
+                name="adresse"
+                readOnly={R}
+                className="champ"
+                value={adresse}
+                onChange={(e) => setAdresse(e.target.value)}
+                placeholder="Boulevard Circulaire, Lomé"
+              />
+            </Champ>
+            <Champ label="Contact">
+              <input
+                name="contact"
+                readOnly={R}
+                className="champ"
+                value={contact}
+                onChange={(e) => setContact(e.target.value)}
+                placeholder="Précision lieu : quartier, étage…"
+              />
+            </Champ>
+            <Champ label="Téléphone">
+              <input
+                name="telephone"
+                readOnly={R}
+                type="tel"
+                className="champ"
+                value={telephone}
+                onChange={(e) => setTelephone(e.target.value)}
+              />
+            </Champ>
+            <Champ label="Email">
+              <input
+                name="email"
+                readOnly={R}
+                type="email"
+                className="champ"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </Champ>
+            <Champ label="Technicien *">
+              <select
+                name="technicien_id"
+                className="champ"
+                value={technicienId}
+                onChange={(e) => setTechnicienId(e.target.value)}
+                disabled={!peutAttribuer}
+                required={peutAttribuer && !v}
+              >
+                <option value="" disabled={!v}>
+                  {v && !v.technicien_id
+                    ? `${v.technicien ?? "Non attribuée"} (non attribuée)`
+                    : "— Choisir le technicien —"}
+                </option>
+                {optionsTechniciens.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.nom}
+                  </option>
+                ))}
+              </select>
+            </Champ>
           </div>
         </Section>
 
@@ -443,89 +444,45 @@ export function FicheFormulaire({
         </Section>
 
         {/* -------------------------------------------- 3. matériel */}
-        <Section
-          titre="Matériel concerné"
-          numero="3"
-          description={
-            verrouille
-              ? "Verrouillé — machine fixée par l'administrateur"
-              : undefined
-          }
-        >
-          <div className={verrouille ? "opacity-60" : ""}>
-            <div className="mb-6 rounded-2xl bg-brand/[0.05] p-4 ring-1 ring-brand/10">
-              <label className="block">
-                <span className="etiquette">Sélectionner un équipement</span>
-                <select
-                  className={`champ ${verrouille ? "pointer-events-none" : ""}`}
-                  value={equipementId}
-                  onChange={(e) => changerEquipement(e.target.value)}
-                  disabled={!clientId}
-                  tabIndex={verrouille ? -1 : undefined}
-                  aria-disabled={verrouille}
-                >
-                  <option value="">
-                    {clientId
-                      ? equipementsDuClient.length > 0
-                        ? "— Aucun (saisie libre) —"
-                        : "Aucun équipement enregistré pour ce client"
-                      : "Sélectionnez d'abord un client"}
-                  </option>
-                  {equipementsDuClient.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.marque_modele ?? "Équipement"}
-                      {e.numero_serie ? ` · ${e.numero_serie}` : ""}
-                      {e.localisation ? ` · ${e.localisation}` : ""}
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-2 text-[0.72rem] text-ink-soft">
-                  {clientId
-                    ? "Remplit automatiquement la marque, le numéro de série, l'IP et la localisation."
-                    : "L'équipement dépend du client — choisissez d'abord le client en section 1."}
-                </p>
-              </label>
-            </div>
-
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Champ label="Marque / Modèle">
-                <input
-                  name="marque_modele"
-                  className="champ"
-                  value={marqueModele}
-                  onChange={(e) => setMarqueModele(e.target.value)}
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="N° de série">
-                <input
-                  name="numero_serie"
-                  className="champ font-mono"
-                  value={numeroSerie}
-                  onChange={(e) => setNumeroSerie(e.target.value)}
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Adresse IP">
-                <input
-                  name="adresse_ip"
-                  className="champ font-mono"
-                  value={adresseIp}
-                  onChange={(e) => setAdresseIp(e.target.value)}
-                  placeholder="192.168.1.50"
-                  readOnly={verrouille}
-                />
-              </Champ>
-              <Champ label="Localisation">
-                <input
-                  name="localisation"
-                  className="champ"
-                  value={localisation}
-                  onChange={(e) => setLocalisation(e.target.value)}
-                  readOnly={verrouille}
-                />
-              </Champ>
-            </div>
+        <Section titre="Matériel concerné" numero="3">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Champ label="Marque / Modèle">
+              <input
+                name="marque_modele"
+                readOnly={R}
+                className="champ"
+                value={marqueModele}
+                onChange={(e) => setMarqueModele(e.target.value)}
+              />
+            </Champ>
+            <Champ label="N° de série">
+              <input
+                name="numero_serie"
+                readOnly={R}
+                className="champ font-mono"
+                value={numeroSerie}
+                onChange={(e) => setNumeroSerie(e.target.value)}
+              />
+            </Champ>
+            <Champ label="Adresse IP">
+              <input
+                name="adresse_ip"
+                readOnly={R}
+                className="champ font-mono"
+                value={adresseIp}
+                onChange={(e) => setAdresseIp(e.target.value)}
+                placeholder="192.168.1.50"
+              />
+            </Champ>
+            <Champ label="Localisation">
+              <input
+                name="localisation"
+                readOnly={R}
+                className="champ"
+                value={localisation}
+                onChange={(e) => setLocalisation(e.target.value)}
+              />
+            </Champ>
           </div>
         </Section>
 
@@ -547,6 +504,7 @@ export function FicheFormulaire({
           </div>
         </Section>
 
+        {/* ---------------------------------------------- 5. détail */}
         <Section titre="Détail de l'intervention" numero="5">
           <textarea
             name="detail"
@@ -556,6 +514,7 @@ export function FicheFormulaire({
           />
         </Section>
 
+        {/* --------------------------------------------- 6. résultat */}
         <Section titre="Résultat de l'intervention" numero="6">
           <div className="grid gap-3 sm:grid-cols-3">
             {RESULTATS.map((resultat) => (
@@ -581,6 +540,7 @@ export function FicheFormulaire({
           </div>
         </Section>
 
+        {/* ------------------------------------------------ 7. tests */}
         <Section titre="Tests effectués" numero="7">
           <div className="grid gap-x-8 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {TESTS_EFFECTUES.map((test) => (
@@ -605,6 +565,7 @@ export function FicheFormulaire({
           </div>
         </Section>
 
+        {/* -------------------------------------- 8. recommandations */}
         <Section titre="Recommandations / actions à prévoir" numero="8">
           <textarea
             name="recommandations"
@@ -614,6 +575,7 @@ export function FicheFormulaire({
           />
         </Section>
 
+        {/* ------------------------------------------- 9. validation */}
         <Section
           titre="Validation client"
           numero="9"
@@ -621,10 +583,20 @@ export function FicheFormulaire({
         >
           <div className="grid gap-5 sm:grid-cols-2">
             <Champ label="Nom du client">
-              <input name="client_nom" className="champ" defaultValue={v?.client_nom ?? ""} />
+              <input
+                name="client_nom"
+                className="champ"
+                value={clientNom}
+                onChange={(e) => setClientNom(e.target.value)}
+              />
             </Champ>
             <Champ label="Fonction">
-              <input name="client_fonction" className="champ" defaultValue={v?.client_fonction ?? ""} />
+              <input
+                name="client_fonction"
+                className="champ"
+                value={clientFonction}
+                onChange={(e) => setClientFonction(e.target.value)}
+              />
             </Champ>
           </div>
 
@@ -633,11 +605,13 @@ export function FicheFormulaire({
               nom="signature_client"
               legende="Signature client + tampon"
               valeurInitiale={v?.signature_client}
+              verrouille={verrouillee}
             />
             <SignaturePad
               nom="signature_technicien"
               legende="Signature technicien"
               valeurInitiale={v?.signature_technicien}
+              verrouille={verrouillee}
             />
           </div>
         </Section>
@@ -651,17 +625,9 @@ export function FicheFormulaire({
 
       <BarreActions
         id={v?.id}
-        lectureSeule={lectureSeule}
+        verrouillee={verrouillee}
         imprimable={imprimable}
-        message={
-          v?.archivee
-            ? "Fiche archivée — consultation uniquement."
-            : v?.statut === "reussie"
-              ? "Scan associé — la fiche n'est plus modifiable ni imprimable."
-              : ficheSignee
-                ? "Fiche signée — plus aucune modification n'est autorisée."
-                : undefined
-        }
+        message={messageVerrou}
       />
     </form>
   );
@@ -734,20 +700,37 @@ function Compteur({
   );
 }
 
+/* --------------------------------------------------- historique client */
+
+/**
+ * Encart dépliable affichant les dernières interventions chez ce client.
+ *
+ * On utilise `<details>` natif plutôt qu'un état React : replié par défaut,
+ * accessible au clavier, zéro JS supplémentaire. Le technicien peut l'ouvrir
+ * d'un tap s'il veut du contexte, ou l'ignorer et foncer sur sa saisie.
+ */
 function HistoriqueClient({
   entrees,
   nomClient,
-  sessionUtilisateur,
 }: {
   entrees: FicheResume[];
   nomClient: string;
-  sessionUtilisateur: { id: string | null; role: string };
 }) {
   return (
-    <details className="group rounded-2xl bg-navy/[0.04] px-4 py-3 ring-1 ring-navy/10">
+    <details className="group mt-4 rounded-2xl bg-navy/[0.04] px-4 py-3 ring-1 ring-navy/10">
       <summary className="flex cursor-pointer items-center gap-2 text-[0.78rem] font-medium text-navy [&::-webkit-details-marker]:hidden">
         <span className="grid h-5 w-5 place-items-center rounded-full bg-navy/10 transition-transform duration-500 ease-mass group-open:rotate-90">
-          <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg
+            width="9"
+            height="9"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
             <path d="M6 4l4 4-4 4" />
           </svg>
         </span>
@@ -756,13 +739,12 @@ function HistoriqueClient({
       </summary>
 
       <ul className="mt-3 space-y-1.5 border-t border-navy/10 pt-3">
-        {entrees.map((entree) => {
-          const accessible =
-            sessionUtilisateur.role === "admin" ||
-            entree.technicien_id === sessionUtilisateur.id;
-
-          const contenu = (
-            <>
+        {entrees.map((entree) => (
+          <li key={entree.id}>
+            <Link
+              href={`/fiches/${entree.id}`}
+              className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[0.78rem] transition-colors duration-500 ease-mass hover:bg-navy/[0.06]"
+            >
               <span className="flex min-w-0 items-center gap-2.5">
                 <span className="font-mono text-[0.72rem] tracking-[0.04em] text-brand">
                   {entree.numero}
@@ -771,70 +753,47 @@ function HistoriqueClient({
                   {formaterDateCourte(entree.date_intervention ?? entree.created_at)}
                 </span>
               </span>
-
-              <span className="flex shrink-0 items-center gap-2">
-                {!accessible && entree.technicien && (
-                  <span className="truncate text-[0.72rem] text-ink-faint">
-                    par {entree.technicien}
-                  </span>
-                )}
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] ${
-                    entree.statut === "signee"
-                      ? "bg-jade/10 text-jade"
-                      : entree.statut === "reussie"
-                        ? "bg-navy/10 text-navy"
-                        : "bg-amber/10 text-amber"
-                  }`}
-                >
-                  {labelStatut(entree.statut).toLowerCase()}
-                </span>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[0.65rem] ${
+                  entree.statut === "signee"
+                    ? "bg-jade/10 text-jade"
+                    : entree.statut === "reussie"
+                      ? "bg-navy/10 text-navy"
+                      : "bg-amber/10 text-amber"
+                }`}
+              >
+                {labelStatut(entree.statut).toLowerCase()}
               </span>
-            </>
-          );
-
-          return (
-            <li key={entree.id}>
-              {accessible ? (
-                <Link
-                  href={`/fiches/${entree.id}`}
-                  className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[0.78rem] transition-colors duration-500 ease-mass hover:bg-navy/[0.06]"
-                >
-                  {contenu}
-                </Link>
-              ) : (
-                <div
-                  className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[0.78rem] opacity-70"
-                  title={`Fiche de ${entree.technicien ?? "un autre technicien"}`}
-                >
-                  {contenu}
-                </div>
-              )}
-            </li>
-          );
-        })}
+            </Link>
+          </li>
+        ))}
       </ul>
     </details>
   );
 }
 
+/** Format court : JJ/MM. */
 function formaterDateCourte(valeur: string) {
   const d = new Date(valeur);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+  return d.toLocaleDateString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+  });
 }
 
 function BarreActions({
   id,
-  lectureSeule,
-  imprimable,
+  verrouillee,
+  imprimable = true,
   message,
 }: {
   id?: string;
-  lectureSeule: boolean;
-  imprimable: boolean;
+  verrouillee?: boolean;
+  imprimable?: boolean;
   message?: string;
 }) {
+  const { useFormStatus: _useFormStatus } = { useFormStatus };
   const { pending } = useFormStatus();
 
   return (
@@ -847,9 +806,9 @@ function BarreActions({
           <p className="hidden text-[0.78rem] text-ink-soft sm:block">
             {message
               ? message
-              : id
-                ? "Modification de la fiche — les champs vides restent vides à l'impression."
-                : "Nouvelle fiche — les champs vides restent vides à l'impression."}
+              : verrouillee
+              ? "Fiche signée — lecture seule. Seul un administrateur peut la modifier."
+              : `${id ? "Modification de la fiche" : "Nouvelle fiche"} — les champs vides restent vides à l'impression.`}
           </p>
 
           <div className="flex w-full gap-2 sm:w-auto">
@@ -863,7 +822,7 @@ function BarreActions({
               </Link>
             )}
 
-            {!lectureSeule && (
+            {!verrouillee && (
               <button
                 type="submit"
                 disabled={pending}

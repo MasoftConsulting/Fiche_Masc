@@ -12,7 +12,6 @@ import { listerContacts } from "@/lib/contacts";
 import { listerTechniciens } from "@/lib/techniciens";
 import { lireSession } from "@/lib/session";
 import { formaterDateHeure } from "@/lib/format";
-import { BoutonRouvrir } from "./bouton-rouvrir";
 import { BoutonArchiver } from "./bouton-archiver";
 import { ScanFiche } from "./scan-fiche";
 
@@ -21,12 +20,17 @@ export const dynamic = "force-dynamic";
 type Params = Promise<{ id: string }>;
 type Search = Promise<{
   enregistre?: string;
-  rouverte?: string;
   scan?: string;
   "scan-retire"?: string;
   desarchivee?: string;
   erreur?: string;
 }>;
+
+const MESSAGES_ERREUR: Record<string, string> = {
+  config: "Action impossible : Supabase n'est pas configuré.",
+  scan: "Le retrait du scan a échoué. Réessayez.",
+  archive: "L'archivage a échoué. Réessayez.",
+};
 
 export async function generateMetadata({
   params,
@@ -42,16 +46,6 @@ export async function generateMetadata({
   };
 }
 
-const MESSAGES_ERREUR: Record<string, string> = {
-  "deja-ouvert":
-    "Cette fiche n'est pas signée — inutile de la rouvrir.",
-  config: "Impossible de rouvrir : Supabase n'est pas configuré.",
-  rouvrir:
-    "La réouverture a échoué. Réessayez, et prévenez l'administrateur si le problème persiste.",
-  scan: "Le retrait du scan a échoué. Réessayez.",
-  archive: "L'archivage a échoué. Réessayez.",
-};
-
 export default async function PageFiche({
   params,
   searchParams,
@@ -64,7 +58,7 @@ export default async function PageFiche({
 
   const { id } = await params;
   const sp = await searchParams;
-  const { enregistre, rouverte, erreur, desarchivee } = sp;
+  const { enregistre, desarchivee, erreur } = sp;
   const scanAjoute = sp.scan;
   const scanRetire = sp["scan-retire"];
 
@@ -79,17 +73,25 @@ export default async function PageFiche({
   if (!fiche) notFound();
   if (session.role !== "admin" && fiche.technicien_id !== session.id) notFound();
 
+  const admin = session.role === "admin";
+
+  // Signée par le client, la fiche fait foi : lecture seule, sauf pour
+  // l'administrateur. Scannée (réussie) ou archivée : lecture seule pour
+  // tout le monde, administrateur compris.
+  const signee = fiche.statut === "signee";
+  const scannee = fiche.statut === "reussie";
+  const verrouillee = fiche.archivee || scannee || (signee && !admin);
+  const imprimable = ficheImprimable(fiche);
+
+  // Historique par client, comme pour la création. On exclut la fiche en cours
+  // d'édition de son propre historique.
   const historique = await historiqueParClient(
     clients.map((c) => c.id),
-    6,
+    6, // 6 pour compenser l'exclusion de la fiche courante
   );
   for (const [clientId, liste] of Object.entries(historique)) {
     historique[clientId] = liste.filter((f) => f.id !== fiche.id).slice(0, 5);
   }
-
-  const affectables = techniciens.filter((t) => t.actif);
-  const admin = session.role === "admin";
-  const imprimable = ficheImprimable(fiche);
 
   return (
     <div className="space-y-8">
@@ -159,10 +161,6 @@ export default async function PageFiche({
               </Link>
               )}
 
-              {admin && fiche.statut === "signee" && !fiche.archivee && (
-                <BoutonRouvrir id={fiche.id} numero={fiche.numero} />
-              )}
-
               {admin && (
                 <BoutonArchiver
                   id={fiche.id}
@@ -178,13 +176,6 @@ export default async function PageFiche({
       {enregistre && (
         <p className="rounded-2xl bg-jade/10 px-5 py-3.5 text-[0.85rem] text-jade">
           Fiche enregistrée.
-        </p>
-      )}
-
-      {rouverte && (
-        <p className="rounded-2xl bg-amber/10 px-5 py-3.5 text-[0.85rem] text-amber">
-          Fiche rouverte. La signature du client a été effacée. Modifiez les
-          éléments nécessaires, puis faites signer à nouveau.
         </p>
       )}
 
@@ -221,6 +212,14 @@ export default async function PageFiche({
         </p>
       )}
 
+      {signee && !fiche.archivee && (
+        <p className="rounded-2xl bg-ink/[0.04] px-5 py-3.5 text-[0.85rem] text-ink-soft">
+          {verrouillee
+            ? "Fiche signée par le client : elle n'est plus modifiable. Contactez un administrateur pour toute correction."
+            : "Fiche signée par le client. En tant qu'administrateur, vous pouvez encore la modifier ; chaque modification est tracée dans le journal."}
+        </p>
+      )}
+
       <Reveler delai={60}>
         <ScanFiche
           id={fiche.id}
@@ -242,17 +241,25 @@ export default async function PageFiche({
       <Reveler delai={90}>
         <FicheFormulaire
           fiche={fiche}
-          technicienParDefaut={session.technicien}
+          techniciens={techniciens
+            .filter((t) => t.actif)
+            .map((t) => ({ id: t.id, nom: t.nom }))}
+          technicienParDefaut={session.id}
+          peutAttribuer={session.role === "admin"}
           clients={clients}
           equipements={equipements}
           contacts={contacts}
           historique={historique}
-          techniciens={affectables}
-          sessionUtilisateur={{
-            id: session.id,
-            role: session.role,
-            technicien: session.technicien,
-          }}
+          verrouillee={verrouillee}
+          imprimable={imprimable}
+          sectionsReservees={!admin}
+          messageVerrou={
+            fiche.archivee
+              ? "Fiche archivée — consultation uniquement."
+              : scannee
+                ? "Scan associé — la fiche n'est plus modifiable ni imprimable."
+                : undefined
+          }
         />
       </Reveler>
     </div>

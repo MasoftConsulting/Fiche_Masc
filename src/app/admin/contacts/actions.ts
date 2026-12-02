@@ -9,6 +9,7 @@ import {
   supprimerContact,
   lireContact,
 } from "@/lib/contacts";
+import { normaliserEmail } from "@/lib/techniciens";
 import { journaliser, ACTIONS } from "@/lib/journal";
 
 export type EtatContact = {
@@ -36,11 +37,14 @@ export async function creerContactAction(
   const nom = texte(formData, "nom");
   if (!nom) return { erreur: "Le nom du contact est obligatoire." };
 
+  const email = normaliserEmail(String(formData.get("email") ?? ""));
+  if (email === false) return { erreur: "Adresse e-mail invalide." };
+
   const resultat = await creerContact({
     client_id: clientId,
     nom,
     poste: texte(formData, "poste"),
-    email: texte(formData, "email"),
+    email,
     telephone: texte(formData, "telephone"),
   });
 
@@ -57,6 +61,8 @@ export async function creerContactAction(
   });
 
   revalidatePath(`/admin/clients/${clientId}`);
+
+  revalidatePath("/admin/contacts");
   return { ok: true };
 }
 
@@ -78,10 +84,13 @@ export async function modifierContactAction(
   const nom = texte(formData, "nom");
   if (!nom) return { erreur: "Le nom du contact est obligatoire." };
 
+  const email = normaliserEmail(String(formData.get("email") ?? ""));
+  if (email === false) return { erreur: "Adresse e-mail invalide." };
+
   const champs = {
     nom,
     poste: texte(formData, "poste"),
-    email: texte(formData, "email"),
+    email,
     telephone: texte(formData, "telephone"),
   };
 
@@ -107,6 +116,8 @@ export async function modifierContactAction(
   }
 
   revalidatePath(`/admin/clients/${avant.client_id}`);
+
+  revalidatePath("/admin/contacts");
   return { ok: true };
 }
 
@@ -134,5 +145,13 @@ export async function supprimerContactAction(formData: FormData) {
   });
 
   revalidatePath(`/admin/clients/${avant.client_id}`);
+
+  revalidatePath("/admin/contacts");
+  // Retour à la page d'origine (liste globale ou page du client). Limité à
+  // /admin/ : un paramètre de formulaire ne doit pas pouvoir rediriger ailleurs.
+  const retour = String(formData.get("retour") ?? "");
+  if (retour.startsWith("/admin/") && !retour.includes("//")) {
+    redirect(`${retour}${retour.includes("?") ? "&" : "?"}contact_supprime=1`);
+  }
   redirect(`/admin/clients/${avant.client_id}?contact_supprime=1`);
 }

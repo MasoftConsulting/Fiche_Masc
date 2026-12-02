@@ -1,24 +1,24 @@
 "use server";
-// ⚠️ FICHIER : src/app/actions.ts — fiches + auth (connexion MFA, enregistrerFiche)
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase";
 import { lireFiche, prochainNumero } from "@/lib/fiches";
-import { ficheVerrouillee, type Fiche } from "@/lib/types";
+import type { Fiche } from "@/lib/types";
 import { televerserScan, supprimerFichierScan } from "@/lib/scans";
-import { authentifierParCode } from "@/lib/techniciens";
+import { authentifierParCode, lireTechnicien } from "@/lib/techniciens";
+import { emettreCode, verifierCode } from "@/lib/double-authentification";
 import {
   estCodeAdmin,
+  fermerDefi,
   fermerSession,
+  lireDefi,
   lireSession,
+  ouvrirDefi,
   ouvrirSession,
   sessionConfiguree,
-  ouvrirSessionEnAttente,
-  lireSessionEnAttente,
-  fermerSessionEnAttente,
+  type Session,
 } from "@/lib/session";
-import { envoyerCodeMfa, verifierCodeMfa } from "@/lib/mfa";
 import { journaliser, ACTIONS } from "@/lib/journal";
 import { TESTS_EFFECTUES, TYPES_INTERVENTION, type Resultat } from "@/lib/types";
 
@@ -41,98 +41,93 @@ export async function connexion(
   const code = String(formData.get("code") ?? "").trim();
   if (!code) return { erreur: "Saisissez votre code d'accès." };
 
-  let porteur: {
-    id: string | null;
-    technicien: string;
-    role: "technicien" | "admin";
-    email: string | null;
-  };
+  // Première étape : le code d'accès désigne la personne. La session n'est
+  // pas encore ouverte, elle attend le code envoyé par e-mail.
+  let session: Session;
+  let email: string | null;
 
   if (estCodeAdmin(code)) {
-    porteur = {
-      id: null,
-      technicien: "Administrateur",
-      role: "admin",
-      email: process.env.ADMIN_EMAIL ?? null,
-    };
+    session = { id: null, technicien: "Administrateur", role: "admin" };
+    email = process.env.ADMIN_EMAIL?.trim() || null;
+    if (!email) {
+      return { erreur: "Adresse de l'administrateur non configurée (ADMIN_EMAIL)." };
+    }
   } else {
     const technicien = await authentifierParCode(code);
-    if (!technicien) {
-      return { erreur: "Code d'accès inconnu, désactivé ou expiré." };
+    if (!technicien) return { erreur: "Code d'accès inconnu, désactivé ou expiré." };
+
+    session = { id: technicien.id, technicien: technicien.nom, role: technicien.role };
+    email = technicien.email;
+    if (!email) {
+      return {
+        erreur:
+          "Aucune adresse e-mail n'est associée à votre compte. Demandez à l'administrateur de la renseigner.",
+      };
     }
-    porteur = {
-      id: technicien.id,
-      technicien: technicien.nom,
-      role: technicien.role,
-      email: technicien.email,
-    };
   }
 
-  if (!porteur.email) {
-    return {
-      erreur:
-        "Aucune adresse email associée à ce compte. Contactez l'administrateur.",
-    };
-  }
-
-  const envoi = await envoyerCodeMfa(porteur.id, porteur.email);
+  const envoi = await emettreCode(email, session.id, session.technicien);
   if ("erreur" in envoi) return { erreur: envoi.erreur };
 
-  await ouvrirSessionEnAttente({
-    id: porteur.id,
-    technicien: porteur.technicien,
-    role: porteur.role,
-    email: porteur.email,
+  const suite = String(formData.get("suite") ?? "/fiches");
+  await ouvrirDefi({
+    defiId: envoi.defiId,
+    session,
+    email,
+    suite: suite.startsWith("/") && !suite.startsWith("//") ? suite : "/fiches",
   });
-
-  redirect("/verification");
+  redirect("/connexion/verification");
 }
 
-export async function verifierCodeAction(
+export async function verifierConnexion(
   _etat: EtatFormulaire,
   formData: FormData,
 ): Promise<EtatFormulaire> {
-  const enAttente = await lireSessionEnAttente();
-  if (!enAttente) {
-    redirect("/connexion?expire=1");
-  }
+  const defi = await lireDefi();
+  if (!defi) redirect("/connexion?expire=1");
 
-  const code = String(formData.get("code") ?? "").trim();
-  if (!code) return { erreur: "Saisissez le code à 6 chiffres." };
+  const code = String(formData.get("code") ?? "").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code)) return { erreur: "Saisissez les 6 chiffres reçus par e-mail." };
 
-  const resultat = await verifierCodeMfa(enAttente.id, code);
+  const resultat = await verifierCode(defi.defiId, code);
   if ("erreur" in resultat) return { erreur: resultat.erreur };
 
-  const session = {
-    id: enAttente.id,
-    technicien: enAttente.technicien,
-    role: enAttente.role,
-  };
-  await ouvrirSession(session);
-  await fermerSessionEnAttente();
+  // Le compte a pu être désactivé pendant les quelques minutes d'attente.
+  if (defi.session.id) {
+    const technicien = await lireTechnicien(defi.session.id);
+    if (!technicien?.actif) {
+      await fermerDefi();
+      return { erreur: "Ce compte a été désactivé." };
+    }
+  }
 
-  await journaliser(session, ACTIONS.SESSION_CONNEXION, {
+  await fermerDefi();
+  await ouvrirSession(defi.session);
+  await journaliser(defi.session, ACTIONS.SESSION_CONNEXION, {
     details: {
-      role: enAttente.role,
-      mfa: true,
-      origine: enAttente.id ? "technicien" : "code_amorcage",
+      role: defi.session.role,
+      double_authentification: true,
+      ...(defi.session.id ? {} : { origine: "code_amorcage" }),
     },
   });
 
-  const suite = String(formData.get("suite") ?? "/fiches");
-  redirect(suite.startsWith("/") && !suite.startsWith("//") ? suite : "/fiches");
+  redirect(defi.suite);
 }
 
-export async function renvoyerCodeAction() {
-  const enAttente = await lireSessionEnAttente();
-  if (!enAttente) redirect("/connexion?expire=1");
+export async function renvoyerCode(): Promise<EtatFormulaire> {
+  const defi = await lireDefi();
+  if (!defi) redirect("/connexion?expire=1");
 
-  const envoi = await envoyerCodeMfa(enAttente.id, enAttente.email);
-  if ("erreur" in envoi) {
-    redirect("/verification?erreur=envoi");
-  }
+  const envoi = await emettreCode(defi.email, defi.session.id, defi.session.technicien);
+  if ("erreur" in envoi) return { erreur: envoi.erreur };
 
-  redirect("/verification?renvoye=1");
+  await ouvrirDefi({ ...defi, defiId: envoi.defiId });
+  return { message: "Un nouveau code vient d'être envoyé." };
+}
+
+export async function annulerConnexion() {
+  await fermerDefi();
+  redirect("/connexion");
 }
 
 export async function deconnexion() {
@@ -233,6 +228,45 @@ function champsModifies(
   return modifies;
 }
 
+/**
+ * Technicien de la fiche : `technicien_id` décide qui la voit, `technicien`
+ * est le nom imprimé.
+ *
+ * - L'administrateur choisit dans la liste un technicien actif. Le nom
+ *   imprimé ne change que si l'on change de technicien : renommer un compte
+ *   ne réécrit pas les fiches existantes.
+ * - Un technicien ne peut ni attribuer ni réattribuer : une nouvelle fiche est
+ *   la sienne, une fiche existante garde son technicien. Le champ envoyé par
+ *   le formulaire est ignoré.
+ */
+async function technicienDeLaFiche(
+  session: Session,
+  formData: FormData,
+  avant: Fiche | null,
+): Promise<{ technicien_id: string | null; technicien: string | null } | { erreur: string }> {
+  const inchange = avant && { technicien_id: avant.technicien_id, technicien: avant.technicien };
+
+  if (session.role !== "admin") {
+    return inchange || { technicien_id: session.id, technicien: session.technicien };
+  }
+
+  const choisi = texte(formData, "technicien_id");
+  if (!choisi) {
+    // Fiche ancienne, jamais attribuée : on la laisse telle quelle.
+    return inchange || { erreur: "Choisissez le technicien de la fiche." };
+  }
+  if (inchange && choisi === avant.technicien_id) return inchange;
+
+  const technicien = await lireTechnicien(choisi);
+  if (!technicien?.actif) return { erreur: "Technicien introuvable ou désactivé." };
+  return { technicien_id: technicien.id, technicien: technicien.nom };
+}
+
+/**
+ * Sections 1 (informations générales) et 3 (matériel) : fixées par
+ * l'administrateur au moment de l'affectation, non modifiables par le
+ * technicien. L'affectation elle-même est gérée par technicienDeLaFiche.
+ */
 const CHAMPS_VERROUILLES_TECHNICIEN: (keyof Fiche)[] = [
   "societe",
   "adresse",
@@ -245,8 +279,6 @@ const CHAMPS_VERROUILLES_TECHNICIEN: (keyof Fiche)[] = [
   "numero_serie",
   "adresse_ip",
   "localisation",
-  "technicien_id",
-  "technicien",
 ];
 
 function champsVerrouillesModifies(
@@ -285,16 +317,6 @@ export async function enregistrerFiche(
 
   if (id && !ficheExistante) return { erreur: "Fiche introuvable." };
 
-  if (id && ficheExistante && ficheVerrouillee(ficheExistante)) {
-    return {
-      erreur: ficheExistante.archivee
-        ? "Cette fiche est archivée et ne peut plus être modifiée."
-        : ficheExistante.statut === "reussie"
-          ? "Le scan de cette fiche a été associé : elle ne peut plus être modifiée."
-          : "Cette fiche est signée et ne peut plus être modifiée. Demandez à un administrateur de la rouvrir pour correction.",
-    };
-  }
-
   if (
     id &&
     ficheExistante &&
@@ -304,14 +326,31 @@ export async function enregistrerFiche(
     return { erreur: "Cette fiche appartient à un autre technicien." };
   }
 
-  if (id && ficheExistante && session.role !== "admin") {
-    const technicienSoumis = texte(formData, "technicien_id");
-    if (technicienSoumis && technicienSoumis !== ficheExistante.technicien_id) {
-      return {
-        erreur: "Seul l'administrateur peut modifier l'affectation.",
-      };
-    }
+  // Une fiche signée par le client fait foi : seul un administrateur peut
+  // encore la modifier. Revérifié ici car la page ne fait que masquer le
+  // bouton, et une Server Action reste appelable directement.
+  if (ficheExistante?.statut === "signee" && session.role !== "admin") {
+    return { erreur: "Cette fiche est signée : seul un administrateur peut la modifier." };
   }
+
+  // Fiche scannée ou archivée : plus aucune modification, même par
+  // l'administrateur (le scan fait foi ; l'archive se consulte seulement).
+  if (ficheExistante?.archivee) {
+    return { erreur: "Cette fiche est archivée et ne peut plus être modifiée." };
+  }
+  if (ficheExistante?.statut === "reussie") {
+    return {
+      erreur: "Le scan de cette fiche a été associé : elle ne peut plus être modifiée.",
+    };
+  }
+
+  // Seul l'administrateur crée les fiches ; le technicien y accède par affectation.
+  if (!ficheExistante && session.role !== "admin") {
+    return { erreur: "Seul l'administrateur peut créer une fiche." };
+  }
+
+  const affectation = await technicienDeLaFiche(session, formData, ficheExistante);
+  if ("erreur" in affectation) return { erreur: affectation.erreur };
 
   const resultat = texte(formData, "resultat") as Resultat | null;
   const signatureClient = signature(formData, "signature_client");
@@ -319,10 +358,10 @@ export async function enregistrerFiche(
 
   const statut = signatureClient ? "signee" : "brouillon";
 
-  const technicienIdFinal =
-    texte(formData, "technicien_id") ?? session.id ?? null;
-
   const valeurs = {
+    // Références vers les référentiels. Nullables : le technicien peut
+    // saisir une intervention ponctuelle sans sélectionner de client ou
+    // d'équipement.
     client_id: texte(formData, "client_id"),
     equipement_id: texte(formData, "equipement_id"),
 
@@ -336,8 +375,8 @@ export async function enregistrerFiche(
     contact: texte(formData, "contact"),
     telephone: texte(formData, "telephone"),
     email: texte(formData, "email"),
-    technicien: texte(formData, "technicien") ?? session.technicien,
-    technicien_id: technicienIdFinal,
+    technicien: affectation.technicien,
+    technicien_id: affectation.technicien_id,
 
     types: coches(formData, "type", TYPES_INTERVENTION.map((t) => t.cle)),
     type_autre: texte(formData, "type_autre"),
@@ -370,7 +409,7 @@ export async function enregistrerFiche(
     statut,
   };
 
-  if (id && ficheExistante && session.role !== "admin") {
+  if (ficheExistante && session.role !== "admin") {
     const champsInterdits = champsVerrouillesModifies(
       ficheExistante,
       valeurs as Record<string, unknown>,
@@ -407,11 +446,7 @@ export async function enregistrerFiche(
     await journaliser(session, ACTIONS.FICHE_CREATION, {
       tableCible: TABLE,
       ligneId: identifiant ?? undefined,
-      details: {
-        numero,
-        societe: valeurs.societe,
-        technicien_id: valeurs.technicien_id,
-      },
+      details: { numero, societe: valeurs.societe },
     });
 
     if (statut === "signee") {
@@ -449,52 +484,6 @@ export async function enregistrerFiche(
   revalidatePath("/admin");
   if (identifiant) revalidatePath(`/fiches/${identifiant}`);
   redirect(`/fiches/${identifiant}?enregistre=1`);
-}
-
-/* ------------------------------------------------ réouverture admin */
-
-export async function rouvrirFicheAction(formData: FormData) {
-  const session = await lireSession();
-  if (!session || session.role !== "admin") redirect("/fiches?erreur=droits");
-
-  const id = String(formData.get("id") ?? "");
-  const motif = String(formData.get("motif") ?? "").trim();
-  if (!id) redirect("/fiches");
-
-  const fiche = await lireFiche(id);
-  if (!fiche) redirect("/fiches");
-  if (fiche.statut !== "signee") {
-    redirect(`/fiches/${id}?erreur=deja-ouvert`);
-  }
-
-  const supabase = createAdminClient();
-  if (!supabase) redirect(`/fiches/${id}?erreur=config`);
-
-  const { error } = await supabase
-    .from(TABLE)
-    .update({
-      statut: "brouillon",
-      signature_client: null,
-      signature_technicien: null,
-    })
-    .eq("id", id);
-
-  if (error) redirect(`/fiches/${id}?erreur=rouvrir`);
-
-  await journaliser(session, ACTIONS.FICHE_REOUVERTURE, {
-    tableCible: TABLE,
-    ligneId: id,
-    details: {
-      numero: fiche.numero,
-      societe: fiche.societe,
-      motif: motif || null,
-    },
-  });
-
-  revalidatePath("/fiches");
-  revalidatePath("/admin");
-  revalidatePath(`/fiches/${id}`);
-  redirect(`/fiches/${id}?rouverte=1`);
 }
 
 /* ------------------------------------------------------------------ scan */

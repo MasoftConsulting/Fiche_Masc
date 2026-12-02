@@ -42,17 +42,12 @@ export function FormulaireTechnicien() {
           </div>
         </header>
 
+        {/* `key` remet le formulaire à zéro après chaque création réussie. */}
         <form action={action} key={etat.code ?? "vierge"} className="space-y-5">
           <div className="grid gap-5 sm:grid-cols-[2fr_1fr]">
             <label className="block">
               <span className="etiquette">Nom du technicien</span>
-              <input
-                name="nom"
-                className="champ"
-                placeholder="M. Raphael"
-                required
-                autoComplete="off"
-              />
+              <input name="nom" className="champ" placeholder="M. Raphael" required autoComplete="off" />
             </label>
 
             <label className="block">
@@ -65,19 +60,18 @@ export function FormulaireTechnicien() {
           </div>
 
           <label className="block">
-            <span className="etiquette">Email</span>
+            <span className="etiquette">Adresse e-mail</span>
             <input
               name="email"
               type="email"
               className="champ"
-              placeholder="technicien@masoft.tg"
+              placeholder="prenom.nom@masoftconsulting.com"
+              required
               autoComplete="off"
             />
-            <p className="mt-2 text-[0.72rem] text-ink-soft">
-              Requis pour la double authentification. Un code de vérification
-              y sera envoyé à chaque connexion. Peut être laissé vide pour
-              l&apos;instant, à compléter avant l&apos;activation du MFA.
-            </p>
+            <span className="mt-1.5 block text-[0.72rem] text-ink-faint">
+              Reçoit le code à 6 chiffres demandé à chaque connexion.
+            </span>
           </label>
 
           <div>

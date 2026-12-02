@@ -1,70 +1,105 @@
 import "server-only";
+import nodemailer, { type Transporter } from "nodemailer";
 
 /**
- * Envoi d'emails transactionnels via Resend.
+ * Envoi d'e-mails transactionnels par SMTP.
  *
- * Volontairement minimal : une seule fonction, un seul fournisseur. Si un
- * jour on change (Postmark, Brevo…), tout passe par ce fichier.
+ * SMTP plutôt que l'API d'un fournisseur précis : les mêmes variables
+ * fonctionnent avec Office 365, Gmail / Google Workspace, Brevo, Resend ou le
+ * serveur de l'hébergeur. Changer de fournisseur ne demande aucune
+ * modification de code.
  *
- * Ne jette jamais : l'appelant reçoit { ok: true } ou { erreur }. C'est la
- * logique métier (MFA, notifications…) qui décide comment réagir.
+ * Contrairement à une simple notification, l'e-mail porte ici le code de
+ * connexion : un envoi raté doit donc être signalé à l'utilisateur.
  */
 
-const API_RESEND = "https://api.resend.com/emails";
+type ConfigSmtp = {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  password: string;
+  from: string;
+};
 
 /**
- * Adresse d'expédition.
+ * Valeur d'environnement débarrassée des blancs et des guillemets englobants.
  *
- * Tant que le domaine n'est pas vérifié sur Resend, on utilise l'adresse
- * par défaut `onboarding@resend.dev`. Une fois le domaine mascos.tg vérifié,
- * il suffira de changer cette constante.
+ * Copiées-collées dans l'interface de Vercel, les valeurs arrivent parfois
+ * avec une tabulation ou les guillemets du fichier .env : un nom de serveur
+ * précédé d'une tabulation est introuvable (getaddrinfo EBUSY).
  */
-const EXPEDITEUR = "MA SOFT <onboarding@resend.dev>";
+function variable(nom: string) {
+  const valeur = (process.env[nom] ?? "").trim();
+  const englobee = /^(["'])([\s\S]*)\1$/.exec(valeur);
+  return (englobee ? englobee[2] : valeur).trim();
+}
 
-export type ResultatEmail = { ok: true } | { erreur: string };
+function lireConfig(): ConfigSmtp | null {
+  const host = variable("SMTP_HOST");
+  const user = variable("SMTP_USER");
+  const password = variable("SMTP_PASSWORD");
 
-export async function envoyerEmail({
-  destinataire,
-  sujet,
-  texte,
-  html,
-}: {
-  destinataire: string;
+  if (!host || !user || !password) return null;
+
+  // 465 est le port TLS implicite ; 587 et 25 passent par STARTTLS.
+  const port = Number(variable("SMTP_PORT") || 587);
+
+  return {
+    host,
+    port,
+    secure: port === 465,
+    user,
+    password,
+    from: variable("SMTP_FROM") || user,
+  };
+}
+
+// Le transport est réutilisé entre les invocations d'une même instance
+// serverless : rouvrir une connexion SMTP à chaque envoi coûte cher.
+let transportEnCache: Transporter | null = null;
+
+function transport(config: ConfigSmtp): Transporter {
+  transportEnCache ??= nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    auth: { user: config.user, pass: config.password },
+  });
+  return transportEnCache;
+}
+
+export type Courriel = {
+  a: string;
   sujet: string;
   texte: string;
-  html?: string;
-}): Promise<ResultatEmail> {
-  const cle = process.env.RESEND_API_KEY;
-  if (!cle) {
-    console.error("[email] RESEND_API_KEY manquant");
-    return { erreur: "Envoi d'email non configuré." };
+  html: string;
+};
+
+export async function envoyerCourriel(courriel: Courriel): Promise<{ erreur?: string }> {
+  const config = lireConfig();
+
+  if (!config) {
+    // En développement sans SMTP, on affiche le message dans la console pour
+    // pouvoir tester le parcours. En production, on refuse.
+    if (process.env.NODE_ENV !== "production") {
+      console.info(`[email] (non envoyé, SMTP non configuré) à ${courriel.a}\n${courriel.texte}`);
+      return {};
+    }
+    return { erreur: "Envoi d'e-mail non configuré (SMTP_HOST, SMTP_USER, SMTP_PASSWORD)." };
   }
 
   try {
-    const reponse = await fetch(API_RESEND, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${cle}`,
-      },
-      body: JSON.stringify({
-        from: EXPEDITEUR,
-        to: destinataire,
-        subject: sujet,
-        text: texte,
-        html: html ?? undefined,
-      }),
+    await transport(config).sendMail({
+      from: config.from,
+      to: courriel.a,
+      subject: courriel.sujet,
+      text: courriel.texte,
+      html: courriel.html,
     });
-
-    if (!reponse.ok) {
-      const corps = await reponse.text().catch(() => "(illisible)");
-      console.error("[email] Resend a renvoyé", reponse.status, corps);
-      return { erreur: `Envoi refusé par Resend (${reponse.status}).` };
-    }
-
-    return { ok: true };
+    return {};
   } catch (e) {
-    console.error("[email] exception réseau", e);
-    return { erreur: "Impossible de joindre le service d'email." };
+    console.error("[email] SMTP", e instanceof Error ? e.message : e);
+    return { erreur: "L'e-mail n'a pas pu être envoyé. Réessayez dans un instant." };
   }
 }

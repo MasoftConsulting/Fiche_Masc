@@ -158,3 +158,99 @@ $$;
 
 alter table public.fiches_intervention enable row level security;
 alter table public.techniciens enable row level security;
+
+-- ===========================================================================
+-- Double authentification
+-- ===========================================================================
+-- Chaque connexion exige, après le code d'accès, un code à 6 chiffres envoyé
+-- par e-mail. `techniciens.email` en est le destinataire (l'administrateur
+-- d'amorçage utilise ADMIN_EMAIL).
+--
+-- `codes_mfa` : une ligne par utilisateur (`user_key` = 'technicien:<uuid>'
+-- ou 'admin_amorcage'), remplacée à chaque envoi et supprimée une fois le code
+-- utilisé. Seule l'empreinte HMAC du code est gardée.
+
+alter table public.techniciens
+  add column if not exists email text;
+
+create table if not exists public.codes_mfa (
+  id          uuid primary key default gen_random_uuid(),
+  user_key    text not null unique,
+  code_hash   text not null,
+  email       text not null,
+  tentatives  int not null default 0,
+  expire_le   timestamptz not null,
+  created_at  timestamptz not null default now()
+);
+
+alter table public.codes_mfa enable row level security;
+
+-- ===========================================================================
+-- Contacts des clients
+-- ===========================================================================
+-- Interlocuteurs d'un client. Choisis dans la fiche, ils en recopient le nom,
+-- le téléphone et l'e-mail (la fiche garde ces valeurs en texte : supprimer
+-- un contact ne modifie aucune fiche). Supprimés avec leur client.
+
+create table if not exists public.contacts (
+  id          uuid primary key default gen_random_uuid(),
+  client_id   uuid not null references public.clients (id) on delete cascade,
+  nom         text not null,
+  poste       text,
+  email       text,
+  telephone   text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists contacts_client_idx on public.contacts (client_id);
+
+alter table public.contacts enable row level security;
+
+-- ===========================================================================
+-- Fiche scannée
+-- ===========================================================================
+-- Le fichier lui-même vit dans le bucket Storage privé `scans` ; la fiche ne
+-- garde que son chemin et quelques métadonnées d'affichage. Dès qu'un scan est
+-- associé, la fiche passe au statut 'reussie' : elle n'est plus modifiable ni
+-- imprimable (le document papier signé fait foi).
+
+alter table public.fiches_intervention
+  add column if not exists scan_chemin    text,
+  add column if not exists scan_nom       text,
+  add column if not exists scan_type      text,
+  add column if not exists scan_taille    integer,
+  add column if not exists scan_ajoute_le timestamptz;
+
+-- Statuts possibles : 'brouillon' | 'signee' | 'reussie'
+comment on column public.fiches_intervention.statut is
+  'brouillon | signee | reussie (scan de la fiche papier associé)';
+
+-- ===========================================================================
+-- Archivage (remplace la suppression)
+-- ===========================================================================
+-- Une fiche n'est jamais supprimée : elle est archivée, sort du registre
+-- principal et reste consultable dans l'onglet « Archivées ».
+
+alter table public.fiches_intervention
+  add column if not exists archivee    boolean not null default false,
+  add column if not exists archivee_le timestamptz;
+
+create index if not exists fiches_intervention_archivee_idx
+  on public.fiches_intervention (archivee, created_at desc);
+
+-- ===========================================================================
+-- Bucket Storage privé pour les scans
+-- ===========================================================================
+-- Privé : aucun accès public. L'application génère des URL signées courtes
+-- côté serveur (clé service_role) après avoir vérifié les droits.
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'scans',
+  'scans',
+  false,
+  4194304, -- 4 Mo
+  array['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do nothing;
