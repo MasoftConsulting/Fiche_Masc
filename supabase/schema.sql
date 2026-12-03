@@ -1,6 +1,10 @@
 -- MA SOFT CONSULTING — Fiches d'intervention
 -- À exécuter dans Supabase > SQL Editor (une seule fois).
 -- Le script est idempotent : on peut le rejouer sans casser les données.
+--
+-- ⚠ Les tables sont créées ici dans `public`, puis déplacées dans le schéma
+-- `ficheinter` par supabase/migrations/20261203120000_schema_ficheinter.sql,
+-- à exécuter ensuite. L'application lit uniquement le schéma `ficheinter`.
 
 create extension if not exists "pgcrypto";
 
